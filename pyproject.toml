@@ -11,6 +11,8 @@ exclude = [ "**/tests/**", "*.test", "*.test.*", "test.*", "test" ]
 # Explicit packages required by the section 1.4 import check.
 numpy = "*"
 pandas = "*"
+matplotlib = "*"
+pyarrow = "*"
 scikit-learn = "*"
 joblib = "*"
 shap = "*"
