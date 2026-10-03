@@ -6,7 +6,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from soc_data_ink import FIELDS, create_dashboard, derive_dashboard
+from soc_data_ink import FIELDS, create_dashboard, derive_dashboard, remove_non_data_ink
 
 DATA_PATH = Path(__file__).resolve().parent / "data/iavd_incidents_raw_target.parquet"
 
@@ -18,6 +18,7 @@ def main():
     df = pd.read_parquet(DATA_PATH, columns=list(FIELDS))
     data = derive_dashboard(df)
     figure = create_dashboard(data)
+    remove_non_data_ink(figure)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(args.output, bbox_inches="tight")
     plt.close(figure)

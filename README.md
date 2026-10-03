@@ -39,7 +39,7 @@ nix-shell --run 'python soc_analyst_dashboard.py'
 
 The output is `outputs/soc_data_ink.png`. Use `--output` to choose the image destination. No aggregate JSON file is required.
 
-The figure reproduces the original data-ink exercise: incident inflow, backlog age, active incident types, the latest 24 hours versus the previous six-day daily average, and recurring targets. It preserves the original layout, colors, labels, scales, and grid lines.
+The figure reproduces the original data-ink exercise: incident inflow, backlog age, active incident types, the latest 24 hours versus the previous six-day daily average, and recurring targets. It preserves the original layout, colors, labels, and scales. The default rendering applies the data-ink cleanup: 32 grid lines become 8, while all bars and labels stay unchanged.
 
 The snapshot is the latest creation timestamp. Active incidents have no `Закрыт` token in the SOAR workflow. Severity and SLA flags come directly from the export. Target counts count distinct cards per recorded hostname.
 

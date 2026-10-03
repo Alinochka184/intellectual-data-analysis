@@ -275,3 +275,15 @@ def create_dashboard(data):
     title(ax5, "Recurring active targets")
     clean_axis(ax5, "x")
     return fig
+
+
+def remove_non_data_ink(fig):
+    """Remove redundant grid lines without changing data marks or labels."""
+    for ax in [fig.axes[1], fig.axes[2], fig.axes[4]]:
+        ax.grid(False, axis="x")
+    ax = fig.axes[0]
+    for value, line in zip(ax.get_yticks(), ax.get_ygridlines()):
+        line.set_visible(value % 100 == 0)
+    ax = fig.axes[3]
+    for value, line in zip(ax.get_xticks(), ax.get_xgridlines()):
+        line.set_visible(value % 40 == 0)
