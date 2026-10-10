@@ -6,6 +6,7 @@ import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.ticker import MaxNLocator
 
 FIELDS = {
     "EntityId": "card_id",
@@ -34,7 +35,9 @@ def severity_counts(frame, category):
     )
 
 
-def derive_dashboard(df):
+def derive_dashboard(df, days=7):
+    if days not in {7, 30}:
+        raise ValueError("The trend window must be 7 or 30 days.")
     cards = df[list(FIELDS)].rename(columns=FIELDS).copy()
     if cards.card_id.isna().any() or cards.card_id.duplicated().any():
         raise ValueError("Incident IDs must be present and unique.")
@@ -42,7 +45,7 @@ def derive_dashboard(df):
         raise ValueError("Creation time, severity, and workflow phase are required.")
 
     snapshot = cards.created.max()
-    start = snapshot - pd.Timedelta(days=7)
+    start = snapshot - pd.Timedelta(days=days)
     cutoff = snapshot - pd.Timedelta(days=1)
     closed = cards.phase.str.split("~~||~~", regex=False).map(
         lambda phases: "Закрыт" in phases
@@ -72,7 +75,9 @@ def derive_dashboard(df):
 
     last_day = window.loc[window.created.gt(cutoff)]
     current = last_day.incident_type.value_counts()
-    baseline = window.loc[window.created.le(cutoff)].incident_type.value_counts() / 6
+    baseline = window.loc[window.created.le(cutoff)].incident_type.value_counts() / (
+        days - 1
+    )
     comparison = pd.concat(
         [current.rename("current"), baseline.rename("baseline")], axis=1
     ).fillna(0)
@@ -95,6 +100,7 @@ def derive_dashboard(df):
     }
     return {
         "snapshot": snapshot,
+        "window_days": days,
         "metrics": metrics,
         "new_24h": len(last_day),
         "trend": trend,
@@ -190,7 +196,7 @@ def create_dashboard(data):
             zorder=2,
         )
         bottom += values
-    title(ax1, "Incident inflow · 7 days")
+    title(ax1, f"Incident inflow · {data['window_days']} days")
     ax1.text(
         0.995,
         1.03,
@@ -236,12 +242,17 @@ def create_dashboard(data):
         comparison.baseline,
         height=0.32,
         color="#A9B0B7",
-        label="Prior daily avg",
+        label="Prior daily avg"
+        if data["window_days"] == 7
+        else f"Prior {data['window_days'] - 1}-day daily avg",
     )
     ax4.set_yticks(y, [textwrap.fill(s, 25) for s in comparison.index], fontsize=7.8)
     ax4.invert_yaxis()
-    ax4.set_xlim(0, comparison.current.max() * 1.06)
-    ax4.set_xticks(np.arange(0, 121, 20))
+    ax4.set_xlim(0, comparison[["current", "baseline"]].to_numpy().max() * 1.06)
+    if data["window_days"] == 7:
+        ax4.set_xticks(np.arange(0, 121, 20))
+    else:
+        ax4.xaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
     ax4.set_xlabel("Incidents / day", fontsize=8.5)
     title(ax4, "Incident types · 24h vs baseline")
     clean_axis(ax4, "x")

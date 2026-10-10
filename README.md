@@ -35,11 +35,14 @@ Render the five-panel overview directly from the raw Parquet export:
 
 ```sh
 nix-shell --run 'python soc_analyst_dashboard.py'
+nix-shell --run 'python soc_analyst_dashboard.py --days 7'
 ```
 
 The output is `outputs/soc_data_ink.png`. Use `--output` to choose the image destination. No aggregate JSON file is required.
 
-The figure reproduces the original data-ink exercise: incident inflow, backlog age, active incident types, the latest 24 hours versus the previous six-day daily average, and recurring targets. It preserves the original layout, colors, labels, and scales. The default rendering applies the data-ink cleanup: 32 grid lines become 8, while all bars and labels stay unchanged.
+The default window is 30 days. The histogram contains 120 six-hour intervals, its title states 30 days, and the comparison baseline is the preceding 29-day daily average. Use `--days 7` to reproduce the original cleaned image with 28 intervals and a six-day daily average.
+
+The panels show incident inflow, backlog age, active incident types, the latest 24 hours versus the preceding daily average, and recurring targets. The programmatic renderer defaults to the original seven-day mode so `soc_data_ink.ipynb` continues to reproduce its original before and after images. In that mode, the data-ink cleanup reduces 32 grid lines to 8 without changing any bars or labels.
 
 The snapshot is the latest creation timestamp. Active incidents have no `Закрыт` token in the SOAR workflow. Severity and SLA flags come directly from the export. Target counts count distinct cards per recorded hostname.
 

@@ -13,10 +13,11 @@ DATA_PATH = Path(__file__).resolve().parent / "data/iavd_incidents_raw_target.pa
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--days", type=int, choices=[7, 30], default=30)
     parser.add_argument("--output", type=Path, default=Path("outputs/soc_data_ink.png"))
     args = parser.parse_args()
     df = pd.read_parquet(DATA_PATH, columns=list(FIELDS))
-    data = derive_dashboard(df)
+    data = derive_dashboard(df, days=args.days)
     figure = create_dashboard(data)
     remove_non_data_ink(figure)
     args.output.parent.mkdir(parents=True, exist_ok=True)
