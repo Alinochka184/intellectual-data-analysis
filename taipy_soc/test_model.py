@@ -1,0 +1,169 @@
+"""Check incident selection, time windows, and chart contents."""
+
+import unittest
+
+import pandas as pd
+from model import (
+    COLORS,
+    age_figure,
+    arrivals_figure,
+    cohort,
+    comparison_counts,
+    comparison_figure,
+    complete_days,
+    period_cards,
+    queue_rows,
+    queue_values,
+    rank_types,
+    types_figure,
+)
+
+
+class DashboardTests(unittest.TestCase):
+    def setUp(self):
+        self.snapshot = pd.Timestamp("2025-09-03 12:00", tz="UTC")
+        self.cards = pd.DataFrame(
+            {
+                "id": [1, 2, 3, 4, 5, 6],
+                "severity": ["Critical", "High", "Critical", "Low", "High", "Critical"],
+                "status": [
+                    "Waiting",
+                    "In progress",
+                    "Closed",
+                    "Closed",
+                    "New",
+                    "Waiting",
+                ],
+                "kind": ["Malware", "Scan", "Scan", "Malware", "Scan", "Recent"],
+                "created": pd.to_datetime(
+                    [
+                        "2025-08-01",
+                        "2025-09-01",
+                        "2025-08-20",
+                        "2025-08-22",
+                        "2025-09-03 08:00",
+                        "2025-09-02 15:00",
+                    ],
+                    format="mixed",
+                    utc=True,
+                ),
+                "rule": [
+                    "Malware on host",
+                    "Network scan",
+                    "Scan completed",
+                    "Old malware",
+                    "Fresh scan",
+                    "Recent alert",
+                ],
+                "target": [None, "host-a", "host-b", "host-c", "host-d", "host-e"],
+                "overdue": [True, False, False, False, False, False],
+            }
+        )
+        self.cards["priority"] = self.cards.severity.map(
+            {level: i for i, level in enumerate(COLORS)}
+        )
+        self.cards["age_days"] = (
+            self.snapshot - self.cards.created
+        ).dt.total_seconds() / 86400
+
+    def test_complete_days_exclude_partial_snapshot_day(self):
+        dates = complete_days(self.snapshot, 30)
+        self.assertEqual(len(dates), 30)
+        self.assertEqual(dates[0], pd.Timestamp("2025-08-04", tz="UTC"))
+        self.assertEqual(dates[-1], pd.Timestamp("2025-09-02", tz="UTC"))
+        self.assertEqual(period_cards(self.cards, self.snapshot, 7).id.tolist(), [2, 6])
+
+    def test_multiple_values_are_unioned_and_filters_intersect(self):
+        selected = cohort(
+            self.cards,
+            severities=["Critical", "High"],
+            kinds=["Malware", "Scan"],
+            statuses=["Waiting", "Closed"],
+        )
+        self.assertEqual(selected.id.tolist(), [1, 3])
+        self.assertEqual(
+            cohort(self.cards, statuses=["Open"]).id.tolist(), [1, 2, 5, 6]
+        )
+        self.assertEqual(
+            len(cohort(self.cards, statuses=["Open", "Closed"])), len(self.cards)
+        )
+        self.assertEqual(len(cohort(self.cards)), len(self.cards))
+
+    def test_type_ranking_changes_with_period_and_status(self):
+        self.assertEqual(
+            rank_types(self.cards, self.snapshot, 30), ["Scan", "Recent", "Malware"]
+        )
+        self.assertEqual(
+            rank_types(self.cards, self.snapshot, 7), ["Recent", "Scan", "Malware"]
+        )
+        self.assertEqual(
+            rank_types(self.cards, self.snapshot, 30, ["Open"]),
+            ["Recent", "Scan", "Malware"],
+        )
+        self.assertEqual(
+            rank_types(self.cards, self.snapshot, 30, ["Closed"])[0], "Scan"
+        )
+
+    def test_queue_preserves_old_incidents_and_sorts(self):
+        rows, count, page, last = queue_rows(
+            cohort(self.cards, statuses=["Open"]), "priority"
+        )
+        self.assertEqual(rows.id.tolist(), [1, 6, 2, 5])
+        self.assertGreater(rows.iloc[0].age_days, 30)
+        self.assertEqual((count, page, last), (4, 0, 0))
+        rows, *_ = queue_rows(self.cards, "newest", "scan")
+        self.assertEqual(rows.id.tolist(), [5, 2, 3])
+        rows, *_ = queue_rows(self.cards, "sla")
+        self.assertEqual(rows.iloc[0].id, 1)
+
+    def test_queue_pagination_and_links(self):
+        rows, count, page, last = queue_rows(self.cards, "oldest", page=100)
+        self.assertEqual((count, page, last), (6, 1, 1))
+        self.assertEqual(rows.id.tolist(), [6, 5])
+        self.assertEqual(queue_values(rows)[0][0], "[6](/?incident=6)")
+        rows, count, page, last = queue_rows(self.cards, "oldest", "absent", 100)
+        self.assertEqual((count, page, last), (0, 0, 0))
+        self.assertEqual(queue_values(rows), [["", "", "", ""]] * 4)
+
+    def test_histogram_labels_every_day_and_omits_zero_hover_rows(self):
+        figure = arrivals_figure(self.cards, self.snapshot, 30)
+        self.assertEqual(len(figure.layout.xaxis.tickvals), 30)
+        self.assertEqual(sum(sum(trace.y) for trace in figure.data), 4)
+        self.assertEqual(figure.layout.hovermode, "x unified")
+        for trace in figure.data:
+            self.assertTrue(all(value > 0 for value in trace.y))
+            self.assertNotIn("%{x", trace.hovertemplate)
+
+    def test_age_buckets_preserve_all_incidents(self):
+        figure = age_figure(self.cards)
+        self.assertEqual(sum(sum(trace.x) for trace in figure.data), len(self.cards))
+        for trace in figure.data:
+            self.assertTrue(all(value > 0 for value in trace.x))
+
+    def test_comparison_uses_previous_days_as_daily_average(self):
+        counts = comparison_counts(self.cards, self.snapshot, 7)
+        self.assertEqual(counts.loc["Scan", "current"], 1)
+        self.assertEqual(counts.loc["Scan", "baseline"], 1 / 6)
+        self.assertEqual(counts.loc["Recent", "current"], 1)
+        self.assertEqual(counts.loc["Recent", "baseline"], 0)
+
+    def test_figures_have_only_bars_white_background_and_no_grid(self):
+        figures = [
+            arrivals_figure(self.cards, self.snapshot, 30),
+            age_figure(self.cards),
+            types_figure(self.cards),
+            comparison_figure(self.cards, self.snapshot, 30),
+        ]
+        for figure in figures:
+            self.assertTrue(all(trace.type == "bar" for trace in figure.data))
+            self.assertEqual(figure.layout.paper_bgcolor, "white")
+            self.assertEqual(figure.layout.plot_bgcolor, "white")
+            for axis in [figure.layout.xaxis, figure.layout.yaxis]:
+                self.assertFalse(axis.showgrid)
+                self.assertFalse(axis.showline)
+                self.assertFalse(axis.zeroline)
+            self.assertFalse(figure.layout.shapes)
+
+
+if __name__ == "__main__":
+    unittest.main()
