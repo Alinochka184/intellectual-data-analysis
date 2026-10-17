@@ -23,6 +23,7 @@ FIELDS = {
     "Наименование": "rule",
     "Hostname Цели": "target",
     "SLA просрочен (взятие в работу)": "sla",
+    "SLA по взятию в работу Атаки": "sla_limit",
 }
 SEVERITIES = {
     "Критическая": "Critical",
@@ -61,17 +62,10 @@ PHASES = {
     "Новый": "New",
     "Устранение": "Remediation",
 }
-SORT_LABELS = {
-    "priority": "По критичности",
-    "oldest": "Сначала старые",
-    "newest": "Сначала новые",
-    "sla": "С нарушением срока",
-}
 INK = "#25313F"
 CURRENT = "#607D98"
 BASELINE = "#C2C9D0"
 FONT_SIZE = 12
-PAGE_SIZE = 4
 MONTHS = [
     "янв",
     "фев",
@@ -113,6 +107,7 @@ def load_cards(path=DATA_PATH):
     snapshot = cards[["created", "closed", "assigned"]].max().max()
     cards["age_days"] = (snapshot - cards.created).dt.total_seconds() / 86400
     cards["overdue"] = cards.sla.eq("True")
+    cards["sla_minutes"] = cards.sla_limit / 60000
     return cards, snapshot
 
 
@@ -158,7 +153,13 @@ def rank_types(cards, snapshot, days, statuses=()):
     )
 
 
-def queue_rows(cards, order, search="", page=0):
+def update_sort(order, field, ascending):
+    current = next((item[1] for item in order if item[0] == field), None)
+    remaining = [item for item in order if item[0] != field]
+    return remaining if current == ascending else [(field, ascending), *remaining]
+
+
+def queue_rows(cards, order, search=""):
     if search.strip():
         query = search.strip().casefold()
         match = cards.id.astype(str).str.contains(query, regex=False)
@@ -167,22 +168,17 @@ def queue_rows(cards, order, search="", page=0):
                 cards[field].str.casefold().str.contains(query, regex=False, na=False)
             )
         cards = cards.loc[match]
-    columns, ascending = {
-        "priority": (["priority", "created", "id"], [True, True, True]),
-        "oldest": (["created", "id"], [True, True]),
-        "newest": (["created", "id"], [False, False]),
-        "sla": (["overdue", "priority", "created", "id"], [False, True, True, True]),
-    }[order]
-    count = len(cards)
-    last = max(0, (count - 1) // PAGE_SIZE)
-    page = min(max(page, 0), last)
-    rows = cards.sort_values(columns, ascending=ascending).iloc[
-        page * PAGE_SIZE : (page + 1) * PAGE_SIZE
-    ]
-    return rows, count, page, last
+    if order:
+        fields, ascending = zip(*order)
+        cards = cards.sort_values(
+            list(fields), ascending=list(ascending), kind="stable", na_position="last"
+        )
+    return cards
 
 
-def queue_values(rows):
+def queue_payload(cards, order, search="", offset=0, revision=0):
+    selected = queue_rows(cards, order, search)
+    offset = min(max(0, int(offset)), max(0, len(selected) - 1))
     short = {
         "Critical": "Крит.",
         "High": "Выс.",
@@ -190,20 +186,27 @@ def queue_values(rows):
         "Low": "Низк.",
         "Unspecified": "Не указана",
     }
-    cells = []
-    for row in rows.itertuples():
-        kind = textwrap.shorten(
-            row.kind.replace("~~||~~", " / "), width=30, placeholder="…"
+    rows = []
+    for row in selected.iloc[offset : offset + 100].itertuples():
+        rows.append(
+            {
+                "id": int(row.id),
+                "kind": row.kind.replace("~~||~~", " / "),
+                "severity": short[row.severity],
+                "age": f"{row.age_days:.1f}".replace(".", ","),
+                "overdue": bool(row.overdue),
+                "sla": "Не указан"
+                if pd.isna(row.sla_minutes)
+                else f"{row.sla_minutes:g} мин".replace(".", ","),
+            }
         )
-        cells.append(
-            [
-                f"[{row.id}](/?incident={row.id})",
-                kind,
-                short[row.severity],
-                f"{row.age_days:.1f}".replace(".", ","),
-            ]
-        )
-    return cells + [["", "", "", ""] for _ in range(PAGE_SIZE - len(cells))]
+    return {
+        "rows": rows,
+        "count": len(selected),
+        "offset": offset,
+        "sort": order,
+        "revision": str(revision),
+    }
 
 
 def base_figure(left=40, bottom=34):

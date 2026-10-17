@@ -2,16 +2,13 @@
 
 import argparse
 import html
-from html.parser import HTMLParser
-from urllib.parse import urlparse
+import json
 
 import pandas as pd
 import taipy.gui.builder as tgb
 from model import (
     DATA_PATH,
-    PAGE_SIZE,
     SEVERITY_LABELS,
-    SORT_LABELS,
     STATUS_LABELS,
     age_figure,
     arrivals_figure,
@@ -19,28 +16,15 @@ from model import (
     comparison_figure,
     complete_days,
     load_cards,
-    queue_rows,
-    queue_values,
+    queue_payload,
     rank_types,
     types_figure,
+    update_sort,
 )
 from taipy.gui import Gui
+from widgets import SocWidgets
 
-
-class SourceLinks(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.urls = []
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "a":
-            for name, value in attrs:
-                if (
-                    name == "href"
-                    and urlparse(value).scheme in {"http", "https"}
-                    and value not in self.urls
-                ):
-                    self.urls.append(value)
+Gui.add_library(SocWidgets())
 
 
 cards, snapshot = load_cards()
@@ -48,15 +32,15 @@ statuses = ["Open"]
 severities = []
 incident_types = []
 period = "30 дней"
-queue_sort = "priority"
+queue_sort = []
 search = ""
-queue_page = 0
+queue_offset = 0
 detail_open = False
 detail_title = ""
 detail_text = ""
+detail_link = json.dumps({"id": 0})
 status_options = list(STATUS_LABELS.items())
 severity_options = list(SEVERITY_LABELS.items())
-sort_options = list(SORT_LABELS.items())
 snapshot_label = f"{snapshot:%d.%m.%Y, %H:%M} MSK"
 plot_config = {
     "displayModeBar": False,
@@ -75,13 +59,19 @@ def selection_summary(values, labels):
 
 
 def view_values(
-    statuses, severities, incident_types, period, queue_sort, search, queue_page
+    statuses, severities, incident_types, period, queue_sort, search, queue_offset
 ):
     trends = cohort(cards, severities, incident_types)
     selected = cohort(trends, statuses=statuses)
     days = int(period.split()[0])
     dates = complete_days(snapshot, days)
-    rows, count, queue_page, last = queue_rows(selected, queue_sort, search, queue_page)
+    queue = queue_payload(
+        selected,
+        queue_sort,
+        search,
+        queue_offset,
+        repr((statuses, severities, incident_types, queue_sort, search)),
+    )
     ranked = rank_types(cards, snapshot, days, statuses)
     return {
         "matching_count": f"{len(selected):,}".replace(",", " "),
@@ -100,14 +90,8 @@ def view_values(
         "comparison_plot": comparison_figure(trends, snapshot, days),
         "types_plot": types_figure(selected),
         "age_plot": age_figure(selected),
-        "queue_cells": queue_values(rows),
-        "queue_empty": "Нет инцидентов по выбранным фильтрам." if rows.empty else "",
-        "queue_position": f"{queue_page * PAGE_SIZE + 1 if count else 0}–{min((queue_page + 1) * PAGE_SIZE, count)} из {count:,}".replace(
-            ",", " "
-        ),
-        "queue_page": queue_page,
-        "previous_active": queue_page > 0,
-        "next_active": queue_page < last,
+        "queue_data": json.dumps(queue, ensure_ascii=False),
+        "queue_offset": queue["offset"],
         "arrivals_title": f"Новые инциденты за {days} дней",
         "baseline_label": f"Среднее за {days - 1} дн.",
         "date_range": f"{dates[0]:%d.%m.%Y}–{dates[-1]:%d.%m.%Y}, полные сутки UTC",
@@ -122,17 +106,10 @@ def view_values(
 
 globals().update(
     view_values(
-        statuses, severities, incident_types, period, queue_sort, search, queue_page
+        statuses, severities, incident_types, period, queue_sort, search, queue_offset
     )
 )
-QUEUE_FIELDS = {
-    "queue_cells",
-    "queue_empty",
-    "queue_position",
-    "queue_page",
-    "previous_active",
-    "next_active",
-}
+QUEUE_FIELDS = {"queue_data", "queue_offset"}
 PERIOD_FIELDS = {
     "arrivals_plot",
     "comparison_plot",
@@ -151,7 +128,7 @@ def refresh(state, scope="all", reset_page=True):
         state.period,
         state.queue_sort,
         state.search,
-        0 if reset_page else state.queue_page,
+        0 if reset_page else state.queue_offset,
     )
     if scope == "queue":
         values = {key: value for key, value in values.items() if key in QUEUE_FIELDS}
@@ -185,44 +162,41 @@ def reset_filters(state):
         state.severities = []
         state.incident_types = []
         state.period = "30 дней"
-        state.queue_sort = "priority"
+        state.queue_sort = []
         state.search = ""
     refresh(state)
 
 
-def previous_page(state):
-    state.queue_page -= 1
-    refresh(state, scope="queue", reset_page=False)
-
-
-def next_page(state):
-    state.queue_page += 1
-    refresh(state, scope="queue", reset_page=False)
+def on_queue_action(state, control_id, payload):
+    if payload["type"] == "incident":
+        open_details(state, int(payload["incident"]))
+    elif payload["type"] == "sort":
+        state.queue_sort = update_sort(
+            state.queue_sort, payload["field"], payload["ascending"]
+        )
+        refresh(state, scope="queue")
+    elif payload["type"] == "window":
+        state.queue_offset = payload["offset"]
+        refresh(state, scope="queue", reset_page=False)
 
 
 def close_detail(state):
     state.detail_open = False
 
 
-def on_navigate(state, page_name, params):
-    if "incident" not in params:
-        return page_name
-    incident_id = int(params["incident"])
+def open_details(state, incident_id):
     match = cards.loc[cards.id.eq(incident_id)]
     if match.empty:
         state.detail_title = "Инцидент не найден"
         state.detail_text = "В выгрузке нет инцидента с таким номером."
         state.detail_open = True
-        return page_name
+        return
     row = match.iloc[0]
     details = pd.read_parquet(
         DATA_PATH,
-        columns=["EntityId", "Вердикт", "Описание инцидента", "Инцидент в Источнике"],
+        columns=["EntityId", "Вердикт", "Описание инцидента"],
         filters=[("EntityId", "=", incident_id)],
     ).iloc[0]
-    parser = SourceLinks()
-    if pd.notna(details["Инцидент в Источнике"]):
-        parser.feed(details["Инцидент в Источнике"])
     verdict = (
         "Ложное срабатывание"
         if details["Вердикт"] == "False Positive"
@@ -242,14 +216,15 @@ def on_navigate(state, page_name, params):
         text += f"**Узел:** `{row.target}`\n\n"
     if pd.notna(details["Описание инцидента"]):
         text += html.escape(details["Описание инцидента"]) + "\n\n"
-    text += "\n\n".join(
-        f"[Открыть запись в SIEM № {i}]({url})" for i, url in enumerate(parser.urls, 1)
-    )
-    if not parser.urls:
-        text += "Ссылка на источник не указана."
     state.detail_title = f"Инцидент № {incident_id}"
+    state.detail_link = json.dumps({"id": incident_id})
     state.detail_text = text
     state.detail_open = True
+
+
+def on_navigate(state, page_name, params):
+    if "incident" in params:
+        open_details(state, int(params["incident"]))
     return page_name
 
 
@@ -367,50 +342,18 @@ with tgb.Page() as page:
             with tgb.part(class_name="panel queue-panel"):
                 with tgb.part(class_name="panel-header"):
                     tgb.text("Очередь", class_name="panel-title")
-                    tgb.selector(
-                        "{queue_sort}",
-                        lov="{sort_options}",
-                        value_by_id=True,
-                        dropdown=True,
-                        class_name="queue-sort",
-                        label="Сортировка",
-                    )
-                with tgb.part(class_name="queue-tools"):
-                    tgb.input(
-                        "{search}",
-                        label="Номер, тип или узел",
-                        change_delay=300,
-                        class_name="queue-search",
-                    )
-                    tgb.button(
-                        "←",
-                        on_action=previous_page,
-                        active="{previous_active}",
-                        class_name="page-button",
-                    )
-                    tgb.button(
-                        "→",
-                        on_action=next_page,
-                        active="{next_active}",
-                        class_name="page-button",
-                    )
-                with tgb.part(class_name="queue-content"):
-                    with tgb.html("table"):
-                        with tgb.html("thead"):
-                            with tgb.html("tr"):
-                                for label in ["Номер", "Тип", "Уровень", "Суток"]:
-                                    tgb.html("th", label)
-                        with tgb.html("tbody"):
-                            for row in range(PAGE_SIZE):
-                                with tgb.html("tr"):
-                                    for column in range(4):
-                                        with tgb.html("td"):
-                                            tgb.text(
-                                                f"{{queue_cells[{row}][{column}]}}",
-                                                mode="md" if column == 0 else "raw",
-                                            )
-                    tgb.text("{queue_empty}")
-                tgb.text("{queue_position}", class_name="queue-position")
+                tgb.input(
+                    "{search}",
+                    label="Номер, тип или узел",
+                    change_delay=300,
+                    class_name="queue-search",
+                )
+                tgb.soc_widgets.queue(
+                    "{queue_data}",
+                    on_action=on_queue_action,
+                    class_name="queue-control",
+                )
+
     with tgb.dialog(
         "{detail_open}",
         title="Карточка инцидента",
@@ -419,7 +362,7 @@ with tgb.Page() as page:
         width="780px",
         class_name="incident-dialog",
     ):
-        tgb.text("{detail_title}", class_name="detail-card-id")
+        tgb.soc_widgets.incident_link("{detail_link}", on_action=on_queue_action)
         tgb.text("{detail_text}", mode="md")
 
 

@@ -84,3 +84,22 @@ body { font-family: sans-serif; color: var(--ink); font-size: var(--font-size); 
 .filter-row .MuiInputLabel-root, .queue-sort .MuiInputLabel-root { font-size: 16px !important; }
 .MuiMenuItem-root.Mui-selected { background: #fff !important; font-weight: 700; }
 .soc-shell .MuiInputLabel-root { z-index: 1; }
+
+.queue-panel > div:has(> .queue-control) { flex: 1; min-height: 0; display: flex; }
+.queue-control { flex: 1; min-height: 0; }
+.queue-grid { height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.queue-head, .queue-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) 70px 55px 85px; gap: 6px; align-items: center; }
+.queue-head { flex: 0 0 30px; }
+.queue-heading { white-space: nowrap; display: flex; gap: 2px; color: var(--muted); }
+.sort-arrows { display: inline-flex; }
+.sort-arrow { padding: 0; border: 0; background: white; font: inherit; color: var(--ink); opacity: 0; cursor: pointer; }
+.queue-heading:hover .sort-arrow, .sort-arrow:focus-visible, .sort-arrow.active { opacity: 1; }
+.queue-scroll { flex: 1; overflow-y: scroll; overflow-x: hidden; min-height: 0; scrollbar-color: #aeb7c1 white; scrollbar-width: thin; }
+.queue-spacer { position: relative; }
+.queue-window { position: absolute; left: 0; width: 100%; }
+.queue-row { height: 32px; }
+.queue-row a { color: #526d8d; text-decoration: none; }
+.queue-row a:hover { text-decoration: underline; }
+.queue-kind { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.overdue-age { color: #c71e42; }
+.empty-queue { padding-top: 12px; }

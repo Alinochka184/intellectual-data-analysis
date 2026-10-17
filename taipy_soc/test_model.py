@@ -12,10 +12,11 @@ from model import (
     comparison_figure,
     complete_days,
     period_cards,
+    queue_payload,
     queue_rows,
-    queue_values,
     rank_types,
     types_figure,
+    update_sort,
 )
 
 
@@ -57,6 +58,7 @@ class DashboardTests(unittest.TestCase):
                 ],
                 "target": [None, "host-a", "host-b", "host-c", "host-d", "host-e"],
                 "overdue": [True, False, False, False, False, False],
+                "sla_minutes": [15, 10, float("nan"), 15, 5, 10],
             }
         )
         self.cards["priority"] = self.cards.severity.map(
@@ -105,25 +107,35 @@ class DashboardTests(unittest.TestCase):
         )
 
     def test_queue_preserves_old_incidents_and_sorts(self):
-        rows, count, page, last = queue_rows(
-            cohort(self.cards, statuses=["Open"]), "priority"
+        rows = queue_rows(
+            cohort(self.cards, statuses=["Open"]),
+            [("priority", True), ("age_days", False)],
         )
         self.assertEqual(rows.id.tolist(), [1, 6, 2, 5])
         self.assertGreater(rows.iloc[0].age_days, 30)
-        self.assertEqual((count, page, last), (4, 0, 0))
-        rows, *_ = queue_rows(self.cards, "newest", "scan")
-        self.assertEqual(rows.id.tolist(), [5, 2, 3])
-        rows, *_ = queue_rows(self.cards, "sla")
-        self.assertEqual(rows.iloc[0].id, 1)
+        self.assertEqual(
+            queue_rows(self.cards, [("created", False)], "scan").id.tolist(), [5, 2, 3]
+        )
 
-    def test_queue_pagination_and_links(self):
-        rows, count, page, last = queue_rows(self.cards, "oldest", page=100)
-        self.assertEqual((count, page, last), (6, 1, 1))
-        self.assertEqual(rows.id.tolist(), [6, 5])
-        self.assertEqual(queue_values(rows)[0][0], "[6](/?incident=6)")
-        rows, count, page, last = queue_rows(self.cards, "oldest", "absent", 100)
-        self.assertEqual((count, page, last), (0, 0, 0))
-        self.assertEqual(queue_values(rows), [["", "", "", ""]] * 4)
+    def test_sorting_remembers_previous_fields_and_toggles(self):
+        order = update_sort([], "age_days", False)
+        order = update_sort(order, "priority", True)
+        self.assertEqual(order, [("priority", True), ("age_days", False)])
+        self.assertEqual(
+            update_sort(order, "priority", False),
+            [("priority", False), ("age_days", False)],
+        )
+        self.assertEqual(update_sort(order, "priority", True), [("age_days", False)])
+
+    def test_queue_window_keeps_source_sla_and_overdue_flag(self):
+        payload = queue_payload(self.cards, [], offset=0)
+        self.assertEqual(payload["count"], 6)
+        self.assertEqual(payload["rows"][0]["id"], 1)
+        self.assertEqual(payload["rows"][0]["sla"], "15 мин")
+        self.assertTrue(payload["rows"][0]["overdue"])
+        self.assertEqual(payload["rows"][2]["sla"], "Не указан")
+        self.assertEqual(queue_payload(self.cards, [], "absent")["count"], 0)
+        self.assertEqual(queue_payload(self.cards, [], offset=4)["rows"][0]["id"], 5)
 
     def test_histogram_labels_every_day_and_omits_zero_hover_rows(self):
         figure = arrivals_figure(self.cards, self.snapshot, 30)
