@@ -114,8 +114,22 @@ def load_cards(path=DATA_PATH):
     return cards, snapshot
 
 
-def cohort(cards, severities=(), kinds=(), statuses=(), days=(), ages=(), targets=()):
+def cohort(
+    cards,
+    severities=(),
+    kinds=(),
+    statuses=(),
+    days=(),
+    ages=(),
+    targets=(),
+    date_range=(),
+):
     selected = cards
+    if date_range:
+        start, end = (pd.Timestamp(value).strftime("%Y-%m-%d") for value in date_range)
+        if start > end:
+            raise ValueError("The start date must not follow the end date.")
+        selected = selected.loc[selected.created_day.between(start, end)]
     if severities:
         selected = selected.loc[selected.severity.isin(severities)]
     if kinds:
@@ -141,21 +155,20 @@ def cohort(cards, severities=(), kinds=(), statuses=(), days=(), ages=(), target
     return selected
 
 
-def complete_days(snapshot, days):
-    return pd.date_range(
-        snapshot.normalize() - pd.Timedelta(days=days), periods=days, freq="D"
-    )
+def selected_dates(date_range, days=(), limit=None):
+    start, end = (pd.Timestamp(value).date() for value in date_range)
+    if start > end:
+        raise ValueError("The start date must not follow the end date.")
+    dates = pd.date_range(start, end).strftime("%Y-%m-%d").tolist()
+    if days:
+        accepted = set(days)
+        dates = [value for value in dates if value in accepted]
+    return dates[-limit:] if limit else dates
 
 
-def period_cards(cards, snapshot, days):
-    dates = complete_days(snapshot, days)
-    return cards.loc[
-        cards.created.ge(dates[0]) & cards.created.lt(snapshot.normalize())
-    ]
-
-
-def rank_types(cards, snapshot, days, statuses=()):
-    window = period_cards(cohort(cards, statuses=statuses), snapshot, days)
+def rank_types(cards, dates, statuses=()):
+    window = cohort(cards, statuses=statuses)
+    window = window.loc[window.created_day.isin(dates)]
     totals = window.groupby("kind").size()
     critical = window.loc[window.severity.eq("Critical")].groupby("kind").size()
     ranking = pd.DataFrame(index=pd.Index(sorted(cards.kind.unique()), name="kind"))
@@ -273,23 +286,13 @@ def empty_figure():
     return figure
 
 
-def day_ticks(dates, limit=30):
-    step = max(1, int(np.ceil(len(dates) / limit)))
-    shown = dates[::step]
-    labels = [
-        f"{day.day:02}"
-        + (f"<br>{MONTHS[day.month - 1]}" if i == 0 or day.day == 1 else "")
-        for i, day in enumerate(shown)
-    ]
-    return shown, labels
-
-
-def arrivals_figure(cards, snapshot, days, selected_days=()):
+def arrivals_figure(cards, dates):
+    if not dates:
+        return empty_figure()
     figure = base_figure(bottom=40)
-    dates = complete_days(snapshot, days)
-    window = period_cards(cards, snapshot, days)
+    window = cards.loc[cards.created_day.isin(dates)]
     counts = (
-        window.groupby([window.created.dt.floor("D"), "severity"])
+        window.groupby(["created_day", "severity"])
         .size()
         .unstack(fill_value=0)
         .reindex(dates, fill_value=0)
@@ -298,48 +301,60 @@ def arrivals_figure(cards, snapshot, days, selected_days=()):
         if level not in counts:
             continue
         positive = counts[level].gt(0)
-        values = dates[positive]
+        values = counts.index[positive]
         if len(values):
             figure.add_trace(
                 go.Bar(
                     x=values,
                     y=counts.loc[positive, level].tolist(),
-                    width=86400000 * 0.72,
+                    width=0.72,
                     marker=dict(
                         color=COLORS[level],
                         line=dict(color="white", width=1),
-                        opacity=[
-                            1
-                            if not selected_days
-                            or date.strftime("%Y-%m-%d") in selected_days
-                            else 0.25
-                            for date in values
-                        ],
                     ),
                     name=SEVERITY_LABELS[level],
                     hoverinfo="none",
-                    customdata=[
-                        {"field": "days", "value": date.strftime("%Y-%m-%d")}
-                        for date in values
-                    ],
+                    customdata=[{"field": "days", "value": date} for date in values],
                 )
             )
-    ticks, labels = day_ticks(dates)
+    calendar = pd.to_datetime(dates)
+    labels = calendar.strftime("%d").tolist()
+    for index, date in enumerate(calendar):
+        if index == 0 or date.to_period("M") != calendar[index - 1].to_period("M"):
+            month = MONTHS[date.month - 1]
+            if calendar[0].year != calendar[-1].year:
+                month += f" {date.year}"
+            figure.add_annotation(
+                name="calendar-month",
+                text=month,
+                x=dates[index],
+                xref="x",
+                y=0,
+                yref="paper",
+                yshift=-22,
+                yanchor="top",
+                showarrow=False,
+                font=dict(size=FONT_SIZE),
+            )
     figure.update_layout(
         barmode="stack",
         bargap=0.28,
         meta={
             "field": "days",
             "axis": "x",
-            "values": dates.strftime("%Y-%m-%d").tolist(),
+            "values": dates,
         },
     )
     figure.update_xaxes(
-        tickmode="array",
+        tickmode="auto",
+        labelalias=dict(zip(dates, labels)),
         tickangle=0,
-        tickvals=ticks,
+        type="category",
+        categoryorder="array",
+        categoryarray=dates,
+        tickvals=dates,
         ticktext=labels,
-        range=[dates[0] - pd.Timedelta(hours=12), dates[-1] + pd.Timedelta(hours=12)],
+        range=[-0.5, len(dates) - 0.5],
     )
     figure.update_yaxes(rangemode="tozero", nticks=4)
     return interactive_figure(figure)

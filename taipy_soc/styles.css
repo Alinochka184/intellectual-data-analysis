@@ -28,10 +28,18 @@ body, button, input { font-family: sans-serif; color: var(--ink); font-size: var
 .soc-shell .brand-title { font-size: 18px; font-weight: 700; }
 .snapshot-label { color: var(--muted); white-space: nowrap; }
 .page-header > div:has(> .filter-row) { flex: 1; min-width: 0; }
-.filter-row { flex: 1; gap: 20px; min-width: 0; }
-.filter-row > div:has(.status-filter) { width: 180px; flex-shrink: 0; }
-.filter-row > div:has(.severity-filter) { width: 190px; flex-shrink: 0; }
+.filter-row { flex: 1; gap: 14px; min-width: 0; }
+.filter-row > div:has(.status-filter) { width: 120px; flex-shrink: 0; }
+.filter-row > div:has(.severity-filter) { width: 135px; flex-shrink: 0; }
 .filter-row > div:has(.type-filter) { flex: 1; min-width: 0; }
+.filter-row > div:has(.date-filter) { flex: 0 0 240px; }
+.date-filter { width: 240px; gap: 6px !important; }
+.date-filter .MuiFormControl-root { width: 112px; margin: 0; }
+.date-filter .MuiInputBase-input { padding: 9px 0; font-variant-numeric: tabular-nums; }
+.date-filter .MuiInputAdornment-root { margin-left: 0; }
+.date-filter .MuiIconButton-root { padding: 4px; }
+.date-filter .MuiSvgIcon-root { width: 17px; height: 17px; }
+.date-filter > p { color: var(--muted); }
 .filter-row .taipy-selector { width: 100%; }
 .filter-row .MuiInputBase-root { height: 38px; background: #fff; }
 .filter-row .MuiSelect-select { padding-left: 0; }

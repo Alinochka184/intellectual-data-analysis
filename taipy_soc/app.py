@@ -15,10 +15,10 @@ from model import (
     arrivals_figure,
     cohort,
     comparison_figure,
-    complete_days,
     load_cards,
     queue_table,
     rank_types,
+    selected_dates,
     target_counts,
     target_label,
     targets_figure,
@@ -48,6 +48,11 @@ statuses = ["Open"]
 severities = []
 incident_types = []
 days = []
+default_date_range = [
+    (snapshot.normalize() - pd.Timedelta(days=29)).date(),
+    snapshot.date(),
+]
+date_range = default_date_range.copy()
 ages = []
 targets = []
 period = "30 дней"
@@ -61,13 +66,13 @@ severity_options = list(SEVERITY_LABELS.items())
 snapshot_label = f"{snapshot:%d.%m.%Y, %H:%M} MSK"
 
 
-def selected_cards(selections, exclude=()):
+def selected_cards(selections, date_range, exclude=()):
     arguments = {
         FILTER_ARGUMENTS[field]: values
         for field, values in selections.items()
         if field not in exclude
     }
-    return cohort(cards, **arguments)
+    return cohort(cards, date_range=date_range, **arguments)
 
 
 def selection_summary(values, labels):
@@ -78,8 +83,8 @@ def selection_summary(values, labels):
     )
 
 
-def selection_values(selections, ranked, window):
-    dates = sorted(set(window.strftime("%Y-%m-%d")) | set(selections["days"]))
+def selection_values(selections, ranked, date_range):
+    dates = selected_dates(date_range)
     counts = target_counts(cards)
     hosts = counts.sum(axis=1).sort_values(ascending=False).index.tolist()
     choices = [
@@ -106,35 +111,35 @@ def selection_values(selections, ranked, window):
     return result
 
 
-def view_values(selections, period, query):
-    selected = selected_cards(selections)
+def view_values(selections, period, query, date_range):
+    selected = selected_cards(selections, date_range)
     queue = queue_table(selected, query)
     length = int(period.split()[0])
-    window = complete_days(snapshot, length)
-    ranked = rank_types(cards, snapshot, length, selections["statuses"])
+    window = selected_dates(date_range, selections["days"], length)
+    ranked = rank_types(cards, window, selections["statuses"])
     figures = {
         "arrivals_data": arrivals_figure(
-            selected_cards(selections, exclude=("statuses", "days")),
-            snapshot,
-            length,
-            selections["days"],
+            selected_cards(selections, date_range, exclude=("statuses",)),
+            window,
         ),
         "comparison_data": comparison_figure(
-            selected_cards(selections, exclude=("statuses", "incident_types")),
+            selected_cards(
+                selections, date_range, exclude=("statuses", "incident_types")
+            ),
             snapshot,
             length,
             selections["incident_types"],
         ),
         "types_data": types_figure(
-            selected_cards(selections, exclude=("incident_types",)),
+            selected_cards(selections, date_range, exclude=("incident_types",)),
             selections["incident_types"],
         ),
         "age_data": age_figure(
-            selected_cards(selections, exclude=("ages",)),
+            selected_cards(selections, date_range, exclude=("ages",)),
             selections["ages"],
         ),
         "targets_data": targets_figure(
-            selected_cards(selections, exclude=("targets",)),
+            selected_cards(selections, date_range, exclude=("targets",)),
             selections["targets"],
         ),
     }
@@ -151,7 +156,7 @@ def view_values(selections, period, query):
         "sla_count": f"{selected.overdue.sum():,}".replace(",", " "),
         "queue_data": queue,
         "queue_selection": [] if queue.empty else [0],
-        "arrivals_title": f"Новые инциденты за {length} дней",
+        "arrivals_title": f"Новые инциденты за {len(window)} дн.",
         "baseline_label": f"Среднее за {length - 1} дн.",
         "status_summary": selection_summary(selections["statuses"], STATUS_LABELS),
         "severity_summary": selection_summary(
@@ -162,7 +167,7 @@ def view_values(selections, period, query):
         )
         if len(selections["incident_types"]) < 2
         else f"Выбрано: {len(selections['incident_types'])}",
-        **selection_values(selections, ranked, window),
+        **selection_values(selections, ranked, date_range),
         **{
             f"severity_{level}_class": f"severity-button severity-{level.lower()}"
             + (" selected-severity" if level in selections["severities"] else "")
@@ -176,6 +181,7 @@ globals().update(
         {field: globals()[field] for field in FILTER_FIELDS},
         period,
         search,
+        date_range,
     )
 )
 
@@ -196,7 +202,9 @@ def refresh(state, queue_only=False):
     selections = {field: getattr(state, field) for field in FILTER_FIELDS}
     if queue_only:
         with state:
-            state.queue_data = queue_table(selected_cards(selections), state.search)
+            state.queue_data = queue_table(
+                selected_cards(selections, state.date_range), state.search
+            )
             state.queue_selection = [0] if len(state.queue_data) else []
         return
     hold_control(state, message="Обновление…")
@@ -204,7 +212,7 @@ def refresh(state, queue_only=False):
         invoke_long_callback(
             state,
             view_values,
-            (selections, state.period, state.search),
+            (selections, state.period, state.search, list(state.date_range)),
             finish_refresh,
         )
     except Exception:
@@ -217,6 +225,14 @@ def on_change(state, name, value):
         refresh(state)
     elif name == "search":
         refresh(state, queue_only=True)
+
+
+def on_date_range_change(state, name, value):
+    selected_dates(value)
+    with state:
+        state.date_range = value
+        state.days = []
+    refresh(state)
 
 
 def on_selection_action(state, control_id, payload):
@@ -259,6 +275,7 @@ def reset_filters(state):
         for field in FILTER_FIELDS:
             setattr(state, field, ["Open"] if field == "statuses" else [])
         state.period = "30 дней"
+        state.date_range = default_date_range.copy()
         state.search = ""
     refresh(state)
 
@@ -430,6 +447,14 @@ with tgb.Page() as page:
                     value_by_id=True,
                     selection_message="{type_summary}",
                     class_name="type-filter",
+                )
+                tgb.date_range(
+                    "{date_range}",
+                    format="dd.MM.yyyy",
+                    label_start="",
+                    label_end="",
+                    on_change=on_date_range_change,
+                    class_name="date-filter",
                 )
                 tgb.button(
                     "Сбросить", on_action=reset_filters, class_name="reset-button"

@@ -1,4 +1,4 @@
-"""Check incident-dialog state transitions."""
+"""Check date filters and incident-dialog state transitions."""
 
 import importlib
 import unittest
@@ -62,6 +62,7 @@ class IncidentDialogTests(unittest.TestCase):
             self.assertIn("Инцидент не найден", self.state.detail_text)
             self.assertNotIn("Description 42", self.state.detail_text)
             self.assertTrue(self.state.detail_open)
+
             self.assertEqual(read.call_count, 1)
             self.app.close_detail(self.state)
 
@@ -70,6 +71,29 @@ class IncidentDialogTests(unittest.TestCase):
             self.assertNotIn("Инцидент не найден", self.state.detail_text)
             self.assertIn("Description 42", self.state.detail_text)
             self.assertTrue(self.state.detail_open)
+
+    def test_date_range_filters_queue_kpis_and_all_charts(self):
+        selections = {field: [] for field in self.app.FILTER_FIELDS}
+        for start, expected in [("2025-09-01", 1), ("2025-09-03", 0)]:
+            with self.subTest(start=start):
+                values = self.app.view_values(
+                    selections, "30 дней", "", [start, "2025-09-03"]
+                )
+                self.assertEqual(values["matching_count"], str(expected))
+                self.assertEqual(len(values["queue_data"]), expected)
+                for name in self.app.CHART_NAMES:
+                    figure = values[name + "_data"]
+                    if not expected:
+                        self.assertFalse(figure.data)
+
+    def test_histogram_title_reports_actual_selected_day_count(self):
+        selections = {field: [] for field in self.app.FILTER_FIELDS}
+        for period in ["7 дней", "30 дней"]:
+            values = self.app.view_values(
+                selections, period, "", ["2025-09-01", "2025-09-03"]
+            )
+            self.assertEqual(values["arrivals_title"], "Новые инциденты за 3 дн.")
+            self.assertEqual(len(values["arrivals_data"].layout.xaxis.tickvals), 3)
 
     def test_native_bar_selection_toggles_the_source_dimension(self):
         state = SimpleNamespace(

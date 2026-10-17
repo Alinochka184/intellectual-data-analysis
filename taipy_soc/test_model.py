@@ -12,11 +12,10 @@ from model import (
     cohort,
     comparison_counts,
     comparison_figure,
-    complete_days,
-    period_cards,
     queue_table,
     rank_types,
     row_layout,
+    selected_dates,
     targets_figure,
     types_figure,
 )
@@ -25,6 +24,8 @@ from model import (
 class DashboardTests(unittest.TestCase):
     def setUp(self):
         self.snapshot = pd.Timestamp("2025-09-03 12:00", tz="UTC")
+        self.date_range = ["2025-08-04", "2025-09-02"]
+        self.dates = selected_dates(self.date_range)
         self.cards = pd.DataFrame(
             {
                 "id": [1, 2, 3, 4, 5, 6],
@@ -74,12 +75,35 @@ class DashboardTests(unittest.TestCase):
             self.cards.age_days * 24, AGE_BOUNDS, labels=AGE_LABELS, right=False
         )
 
-    def test_complete_days_exclude_partial_snapshot_day(self):
-        dates = complete_days(self.snapshot, 30)
-        self.assertEqual(len(dates), 30)
-        self.assertEqual(dates[0], pd.Timestamp("2025-08-04", tz="UTC"))
-        self.assertEqual(dates[-1], pd.Timestamp("2025-09-02", tz="UTC"))
-        self.assertEqual(period_cards(self.cards, self.snapshot, 7).id.tolist(), [2, 6])
+    def test_date_range_includes_both_endpoints(self):
+        dates = selected_dates(["2025-09-01", "2025-09-03"])
+        self.assertEqual(dates, ["2025-09-01", "2025-09-02", "2025-09-03"])
+        selected = cohort(self.cards, date_range=["2025-09-01", "2025-09-02"])
+        self.assertEqual(selected.id.tolist(), [2, 6])
+        with self.assertRaises(ValueError):
+            selected_dates(["2025-09-03", "2025-09-01"])
+
+    def test_histogram_limit_uses_latest_selected_dates(self):
+        self.assertEqual(selected_dates(self.date_range, limit=7), self.dates[-7:])
+        self.assertEqual(selected_dates(self.date_range, limit=30), self.dates)
+        sparse = ["2025-08-04", "2025-08-15", "2025-09-02"]
+        for limit in [7, 30]:
+            self.assertEqual(selected_dates(self.date_range, sparse, limit), sparse)
+        self.assertEqual(selected_dates(self.date_range, sparse, 2), sparse[-2:])
+        longer_range = ["2025-01-01", "2025-09-03"]
+        for limit in [7, 30]:
+            dates = selected_dates(longer_range, limit=limit)
+            self.assertEqual(len(dates), limit)
+            self.assertEqual(dates[-1], "2025-09-03")
+
+    def test_individual_days_intersect_range_and_other_filters(self):
+        selected = cohort(
+            self.cards,
+            date_range=["2025-08-20", "2025-09-03"],
+            days=["2025-08-01", "2025-09-01", "2025-09-03"],
+            statuses=["Open"],
+        )
+        self.assertEqual(selected.id.tolist(), [2, 5])
 
     def test_multiple_values_are_unioned_and_filters_intersect(self):
         selected = cohort(
@@ -99,18 +123,16 @@ class DashboardTests(unittest.TestCase):
 
     def test_type_ranking_changes_with_period_and_status(self):
         self.assertEqual(
-            rank_types(self.cards, self.snapshot, 30), ["Scan", "Recent", "Malware"]
+            rank_types(self.cards, self.dates), ["Scan", "Recent", "Malware"]
         )
         self.assertEqual(
-            rank_types(self.cards, self.snapshot, 7), ["Recent", "Scan", "Malware"]
+            rank_types(self.cards, self.dates[-7:]), ["Recent", "Scan", "Malware"]
         )
         self.assertEqual(
-            rank_types(self.cards, self.snapshot, 30, ["Open"]),
+            rank_types(self.cards, self.dates, ["Open"]),
             ["Recent", "Scan", "Malware"],
         )
-        self.assertEqual(
-            rank_types(self.cards, self.snapshot, 30, ["Closed"])[0], "Scan"
-        )
+        self.assertEqual(rank_types(self.cards, self.dates, ["Closed"])[0], "Scan")
 
     def test_native_queue_preserves_old_incidents_and_numeric_sort_values(self):
         table = queue_table(cohort(self.cards, statuses=["Open"]))
@@ -144,7 +166,7 @@ class DashboardTests(unittest.TestCase):
 
     def test_bar_clicks_carry_exact_dimension_values(self):
         figures = [
-            (arrivals_figure(self.cards, self.snapshot, 30), "days"),
+            (arrivals_figure(self.cards, self.dates), "days"),
             (types_figure(self.cards), "incident_types"),
             (age_figure(self.cards), "ages"),
             (comparison_figure(self.cards, self.snapshot, 30), "incident_types"),
@@ -173,7 +195,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(figure.layout.hovermode, "closest")
 
     def test_histogram_labels_every_day_and_omits_zero_hover_rows(self):
-        figure = arrivals_figure(self.cards, self.snapshot, 30)
+        figure = arrivals_figure(self.cards, self.dates)
         self.assertEqual(len(figure.layout.xaxis.tickvals), 30)
         self.assertEqual(sum(sum(trace.y) for trace in figure.data), 4)
         self.assertEqual(figure.layout.hovermode, "closest")
@@ -184,20 +206,39 @@ class DashboardTests(unittest.TestCase):
                 all(text.count("<extra>") == 1 for text in trace.hovertemplate)
             )
 
+    def test_month_labels_remain_independent_of_day_tick_spacing(self):
+        figure = arrivals_figure(
+            self.cards, selected_dates(["2025-08-05", "2025-09-03"])
+        )
+        months = [a for a in figure.layout.annotations if a.name == "calendar-month"]
+        self.assertEqual([a.text for a in months], ["авг", "сен"])
+        self.assertEqual([a.x for a in months], ["2025-08-05", "2025-09-01"])
+        self.assertEqual(figure.layout.xaxis.tickmode, "auto")
+
     def test_histogram_handles_empty_moscow_time_windows(self):
         cards = self.cards.copy()
         cards["created"] = cards.created.dt.tz_convert("Europe/Moscow").dt.as_unit("us")
-        snapshot = self.snapshot.tz_convert("Europe/Moscow")
         for selected in [
             cohort(cards, kinds=["Malware"], statuses=["Open"]),
             cards.iloc[:0],
         ]:
             for days in [7, 30]:
                 with self.subTest(records=len(selected), days=days):
-                    figure = arrivals_figure(selected, snapshot, days)
+                    figure = arrivals_figure(selected, self.dates[-days:])
                     self.assertEqual(len(figure.data), 0)
                     self.assertEqual(len(figure.layout.xaxis.tickvals), days)
                     self.assertEqual(len(figure.layout.meta["values"]), days)
+
+    def test_sparse_histogram_contains_only_requested_dates(self):
+        dates = ["2025-08-01", "2025-09-01", "2025-09-03"]
+        figure = arrivals_figure(self.cards, dates)
+        self.assertEqual(list(figure.layout.xaxis.categoryarray), dates)
+        self.assertEqual(list(figure.layout.xaxis.tickvals), dates)
+        self.assertEqual(sum(sum(trace.y) for trace in figure.data), 3)
+        self.assertEqual(
+            {point["value"] for trace in figure.data for point in trace.customdata},
+            set(dates),
+        )
 
     def test_age_buckets_preserve_all_incidents(self):
         figure = age_figure(self.cards)
@@ -230,7 +271,7 @@ class DashboardTests(unittest.TestCase):
 
     def test_figures_have_only_bars_white_background_and_no_grid(self):
         figures = [
-            arrivals_figure(self.cards, self.snapshot, 30),
+            arrivals_figure(self.cards, self.dates),
             age_figure(self.cards),
             types_figure(self.cards),
             comparison_figure(self.cards, self.snapshot, 30),
