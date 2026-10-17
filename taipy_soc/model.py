@@ -47,7 +47,7 @@ STATUS_LABELS = {
 }
 COLORS = {
     "Critical": "#C71E42",
-    "High": "#B76C80",
+    "High": "#CC98A6",
     "Medium": "#657589",
     "Low": "#BAC5D0",
     "Unspecified": "#E2E7EC",

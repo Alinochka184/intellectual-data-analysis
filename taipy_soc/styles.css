@@ -75,7 +75,7 @@ body, button, input { font-family: sans-serif; color: var(--ink); font-size: var
 .severity-key .severity-button { font: inherit; padding: 0; min-width: 0; display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 .severity-button::before { content: ""; width: 8px; height: 8px; background: var(--severity-color); }
 .severity-critical { --severity-color: #c71e42; }
-.severity-high { --severity-color: #b76c80; }
+.severity-high { --severity-color: #cc98a6; }
 .severity-medium { --severity-color: #657589; }
 .severity-low { --severity-color: #bac5d0; }
 .severity-unspecified { --severity-color: #e2e7ec; }
