@@ -276,8 +276,11 @@ def arrivals_figure(cards, snapshot, days, selected_days=()):
     figure = base_figure(bottom=40)
     dates = complete_days(snapshot, days)
     window = period_cards(cards, snapshot, days)
-    counts = pd.crosstab(window.created.dt.floor("D"), window.severity).reindex(
-        dates, fill_value=0
+    counts = (
+        window.groupby([window.created.dt.floor("D"), "severity"])
+        .size()
+        .unstack(fill_value=0)
+        .reindex(dates, fill_value=0)
     )
     for level in reversed(COLORS):
         if level not in counts:

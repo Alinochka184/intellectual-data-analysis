@@ -202,6 +202,21 @@ class DashboardTests(unittest.TestCase):
             self.assertTrue(all(value > 0 for value in trace.y))
             self.assertEqual(trace.hoverinfo, "none")
 
+    def test_histogram_handles_empty_moscow_time_windows(self):
+        cards = self.cards.copy()
+        cards["created"] = cards.created.dt.tz_convert("Europe/Moscow").dt.as_unit("us")
+        snapshot = self.snapshot.tz_convert("Europe/Moscow")
+        for selected in [
+            cohort(cards, kinds=["Malware"], statuses=["Open"]),
+            cards.iloc[:0],
+        ]:
+            for days in [7, 30]:
+                with self.subTest(records=len(selected), days=days):
+                    figure = arrivals_figure(selected, snapshot, days)
+                    self.assertEqual(len(figure.data), 0)
+                    self.assertEqual(len(figure.layout.xaxis.tickvals), days)
+                    self.assertEqual(len(figure.layout.meta["values"]), days)
+
     def test_age_buckets_preserve_all_incidents(self):
         figure = age_figure(self.cards)
         self.assertEqual(sum(sum(trace.x) for trace in figure.data), len(self.cards))
