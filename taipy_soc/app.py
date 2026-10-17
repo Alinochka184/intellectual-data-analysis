@@ -26,7 +26,7 @@ from model import (
     types_figure,
     update_sort,
 )
-from taipy.gui import Gui
+from taipy.gui import Gui, hold_control, invoke_long_callback, notify, resume_control
 from widgets import SocWidgets
 
 Gui.add_library(SocWidgets())
@@ -190,22 +190,38 @@ globals().update(
 )
 
 
+def finish_refresh(state, success, values):
+    try:
+        if success:
+            with state:
+                for field, value in values.items():
+                    setattr(state, field, value)
+        else:
+            notify(state, "error", "Не удалось обновить данные")
+    finally:
+        resume_control(state)
+
+
 def refresh(state, queue_only=False, reset_queue=True):
     selections = {field: getattr(state, field) for field in FILTER_FIELDS}
     offset = 0 if reset_queue else state.queue_offset
     if queue_only:
         queue = make_queue(selections, state.queue_sort, state.search, offset)
-        values = {
-            "queue_data": json.dumps(queue, ensure_ascii=False),
-            "queue_offset": queue["offset"],
-        }
-    else:
-        values = view_values(
-            selections, state.period, state.queue_sort, state.search, offset
+        with state:
+            state.queue_data = json.dumps(queue, ensure_ascii=False)
+            state.queue_offset = queue["offset"]
+        return
+    hold_control(state, message="Обновление…")
+    try:
+        invoke_long_callback(
+            state,
+            view_values,
+            (selections, state.period, state.queue_sort, state.search, offset),
+            finish_refresh,
         )
-    with state:
-        for field, value in values.items():
-            setattr(state, field, value)
+    except Exception:
+        resume_control(state)
+        raise
 
 
 def on_change(state, name, value):

@@ -103,3 +103,17 @@ body, button, input { font-family: sans-serif; color: var(--ink); font-size: var
 }
 
 .panel-chart .xtick, .panel-chart .ytick, .panel-chart .xtick text, .panel-chart .ytick text { pointer-events: all !important; }
+.MuiModal-root:has(.taipy-UIBlocker) .MuiBackdrop-root { background: rgb(255 255 255 / 65%); }
+.taipy-UIBlocker {
+  display: flex; align-items: center; gap: 10px; width: auto !important; min-width: 0 !important;
+  padding: 0 !important; border: 0 !important; outline: 0; box-shadow: none !important; background: transparent !important;
+}
+.taipy-UIBlocker h2 { margin: 0; font: 12px sans-serif; color: var(--ink); }
+.taipy-UIBlocker::before {
+  content: ""; width: 18px; height: 18px; border: 2px solid #e2e7ec; border-top-color: #657589;
+  border-radius: 50%; animation: loading-spin .8s linear infinite;
+}
+@keyframes loading-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .taipy-UIBlocker::before { animation: none; }
+}
