@@ -87,6 +87,7 @@
     function IncidentLink(props) {
         const React = window.TaipyGuiDependencies(props.reactModule);
         const [model, send] = useModel(props);
+        if (model.id === null) return null;
         return React.createElement("a", {
             className: "detail-card-id", href: "/?incident=" + model.id,
             onClick: event => {

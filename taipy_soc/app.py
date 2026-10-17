@@ -47,9 +47,8 @@ queue_sort = []
 search = ""
 queue_offset = 0
 detail_open = False
-detail_title = ""
 detail_text = ""
-detail_link = json.dumps({"id": 0})
+detail_link = json.dumps({"id": None})
 status_options = list(STATUS_LABELS.items())
 severity_options = list(SEVERITY_LABELS.items())
 snapshot_label = f"{snapshot:%d.%m.%Y, %H:%M} MSK"
@@ -278,8 +277,10 @@ def close_detail(state):
 def open_details(state, incident_id):
     match = cards.loc[cards.id.eq(incident_id)]
     if match.empty:
-        state.detail_title = "Инцидент не найден"
-        state.detail_text = "В выгрузке нет инцидента с таким номером."
+        state.detail_link = json.dumps({"id": None})
+        state.detail_text = (
+            "**Инцидент не найден**\n\nВ выгрузке нет инцидента с таким номером."
+        )
         state.detail_open = True
         return
     row = match.iloc[0]
@@ -307,7 +308,6 @@ def open_details(state, incident_id):
         text += f"**Узел:** `{row.target}`\n\n"
     if pd.notna(details["Описание инцидента"]):
         text += html.escape(details["Описание инцидента"]) + "\n\n"
-    state.detail_title = f"Инцидент № {incident_id}"
     state.detail_link = json.dumps({"id": incident_id})
     state.detail_text = text
     state.detail_open = True
