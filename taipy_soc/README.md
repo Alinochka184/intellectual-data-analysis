@@ -10,6 +10,8 @@ Open http://127.0.0.1:5011. Use `--port` to select another port. The app reads `
 
 The queue, recurring active targets, and incident ages occupy the upper row. Incident types, the daily comparison, and the 7/30-day histogram occupy the lower row. Filters sit beside the title, with current selections above them. The white layout has no panel borders or chart grids and fits desktop viewports of 1280×720 or larger. Native Plotly tooltips show nonzero counts for the whole category, with the date shown once in the histogram. Both daily-comparison bars show the same pair of values. Control tooltips remain hidden. Critical incidents use red, high severity uses rose, and the remaining levels use cool greys. The daily comparison uses separate charcoal and warm-grey colors.
 
+Every nonzero bar or stacked segment has a display minimum of 2% of the chart's largest original bar, using the total for stacked bars. Hover values, total labels, KPIs, and filtering retain the original counts; zero values remain absent. Small segments are enlarged visually, and the minimum scales with the chart rather than using a fixed pixel size.
+
 | Control | Scope |
 | --- | --- |
 | Status | KPIs, queue, types, age, recurring active targets, and type-filter ranking; ignored by the histogram and daily comparison |

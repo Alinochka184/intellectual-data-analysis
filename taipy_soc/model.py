@@ -66,6 +66,7 @@ BASELINE = "#AAA6A2"
 AGE_LABELS = ["До 1 часа", "1–4 часа", "4–24 часа", "1–3 суток", "Более 3 суток"]
 AGE_BOUNDS = [0, 1, 4, 24, 72, np.inf]
 FONT_SIZE = 12
+MIN_BAR_FRACTION = 0.02
 MONTHS = [
     "янв",
     "фев",
@@ -198,11 +199,39 @@ def queue_table(cards, search=""):
     return table.reset_index(drop=True)
 
 
+def minimum_bar_lengths(figure):
+    if not figure.data:
+        return figure
+    horizontal = figure.data[0].orientation == "h"
+    value_axis, category_axis = ("x", "y") if horizontal else ("y", "x")
+    stacked = figure.layout.barmode == "stack"
+    totals = {}
+    for trace in figure.data:
+        for category, value in zip(trace[category_axis], trace[value_axis]):
+            previous = totals.get(category, 0)
+            totals[category] = previous + value if stacked else max(previous, value)
+    minimum = max(totals.values()) * MIN_BAR_FRACTION
+    displayed_totals = {}
+    for trace in figure.data:
+        trace[value_axis] = [
+            max(value, minimum) if value > 0 else value for value in trace[value_axis]
+        ]
+        if stacked and horizontal:
+            for category, value in zip(trace[category_axis], trace[value_axis]):
+                displayed_totals[category] = displayed_totals.get(category, 0) + value
+    if stacked and horizontal:
+        for annotation in figure.layout.annotations:
+            annotation.x = displayed_totals[annotation.y]
+        figure.update_xaxes(range=[0, max(displayed_totals.values()) * 1.17])
+    return figure
+
+
 def interactive_figure(figure):
     groups = {}
     for trace in figure.data:
         values = trace.x if trace.orientation == "h" else trace.y
         for point, value in zip(trace.customdata, values):
+            point["count"] = value
             key = (point["field"], point["value"])
             count = (
                 (f"{value:,.2f}" if value < 1 else f"{value:,.1f}")
@@ -230,7 +259,7 @@ def interactive_figure(figure):
         trace.hovertemplate = templates
         trace.selected = dict(marker=dict(opacity=1))
         trace.unselected = dict(marker=dict(opacity=1))
-    return figure
+    return minimum_bar_lengths(figure)
 
 
 def base_figure(left=40, bottom=24):
@@ -245,7 +274,10 @@ def base_figure(left=40, bottom=24):
         showlegend=False,
         hovermode="closest",
         hoverlabel=dict(
-            bgcolor="white", bordercolor="#D9DFE6", font=dict(size=FONT_SIZE)
+            align="left",
+            bgcolor="white",
+            bordercolor="#D9DFE6",
+            font=dict(family="sans-serif", size=FONT_SIZE, color=INK),
         ),
         clickmode="event+select",
         dragmode=False,
@@ -517,8 +549,8 @@ def comparison_figure(cards, snapshot, days, chosen=()):
     positions, extent = row_layout(labels)
     figure = base_figure(left=label_margin(labels))
     for field, label, color, shift in [
-        ("current", "За 24 часа", CURRENT, -0.21),
-        ("baseline", f"Среднее за {days - 1} дн.", BASELINE, 0.21),
+        ("current", "За 24 часа", CURRENT, -0.30),
+        ("baseline", f"Среднее за {days - 1} дн.", BASELINE, 0.30),
     ]:
         positive = counts[field].gt(0)
         categories = counts.index[positive]
@@ -528,8 +560,8 @@ def comparison_figure(cards, snapshot, days, chosen=()):
                     x=counts.loc[positive, field].tolist(),
                     y=positions[positive].tolist(),
                     orientation="h",
-                    width=0.32,
-                    offset=shift - 0.16,
+                    width=0.5,
+                    offset=shift - 0.25,
                     marker=dict(
                         color=color,
                         opacity=[

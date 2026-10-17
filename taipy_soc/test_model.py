@@ -288,5 +288,64 @@ class DashboardTests(unittest.TestCase):
             self.assertFalse(figure.layout.shapes)
 
 
+class MinimumBarLengthTests(unittest.TestCase):
+    def setUp(self):
+        self.snapshot = pd.Timestamp("2025-09-03 12:00", tz="UTC")
+        self.cards = pd.DataFrame(
+            {
+                "id": range(1002),
+                "severity": ["Medium"] * 1000 + ["Critical", "High"],
+                "status": "Waiting",
+                "kind": ["Scan"] * 1001 + ["Other"],
+                "target": ["host-a"] * 1001 + ["host-b"],
+                "age_bucket": [AGE_LABELS[0]] * 1001 + [AGE_LABELS[1]],
+                "created": [self.snapshot - pd.Timedelta(hours=12)] * 1001
+                + [self.snapshot - pd.Timedelta(days=2)],
+            }
+        )
+        self.cards["created_day"] = self.cards.created.dt.strftime("%Y-%m-%d")
+
+    def test_every_stacked_chart_enlarges_tiny_segments_and_preserves_counts(self):
+        original = self.cards.copy(deep=True)
+        figures = [
+            types_figure(self.cards),
+            age_figure(self.cards),
+            targets_figure(self.cards),
+            arrivals_figure(self.cards, ["2025-09-01", "2025-09-02", "2025-09-03"]),
+        ]
+        for figure in figures:
+            with self.subTest(dimension=figure.layout.meta["field"]):
+                critical = next(t for t in figure.data if t.name == "Критическая")
+                lengths = critical.x if critical.orientation == "h" else critical.y
+                self.assertAlmostEqual(lengths[0], 20.02)
+                self.assertEqual(critical.customdata[0]["count"], 1)
+                self.assertIn("Критическая: 1", critical.hovertemplate[0])
+                self.assertTrue(
+                    all(
+                        point["count"] > 0
+                        for trace in figure.data
+                        for point in trace.customdata
+                    )
+                )
+                self.assertEqual(critical.marker.line.color, "white")
+        pd.testing.assert_frame_equal(self.cards, original)
+
+    def test_total_labels_stay_exact_and_follow_displayed_bar_ends(self):
+        figure = types_figure(self.cards)
+        totals = {a.text.strip(): a.x for a in figure.layout.annotations}
+        self.assertAlmostEqual(totals["1 001"], 1020.02)
+        self.assertAlmostEqual(totals["1"], 20.02)
+        self.assertGreater(figure.layout.xaxis.range[1], max(totals.values()))
+
+    def test_comparison_keeps_fractional_average_in_hover(self):
+        figure = comparison_figure(self.cards, self.snapshot, 30)
+        baseline = next(t for t in figure.data if t.name == "Среднее за 29 дн.")
+        self.assertAlmostEqual(baseline.x[0], 20.02)
+        self.assertAlmostEqual(baseline.customdata[0]["count"], 1 / 29)
+        self.assertIn("0,03", baseline.hovertemplate[0])
+        self.assertNotIn("20,02", baseline.hovertemplate[0])
+        self.assertEqual(baseline.customdata[0]["value"], "Other")
+
+
 if __name__ == "__main__":
     unittest.main()
