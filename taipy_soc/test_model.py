@@ -116,6 +116,11 @@ class DashboardTests(unittest.TestCase):
             queue_rows(self.cards, [("created", False)], "scan").id.tolist(), [5, 2, 3]
         )
 
+    def test_queue_search_does_not_match_hidden_rule_or_target_fields(self):
+        self.assertTrue(queue_rows(self.cards, [], "host-a").empty)
+        self.assertTrue(queue_rows(self.cards, [], "network").empty)
+        self.assertEqual(queue_rows(self.cards, [], "2").id.tolist(), [2])
+
     def test_sorting_remembers_previous_fields_and_toggles(self):
         order = update_sort([], "age_days", False)
         order = update_sort(order, "priority", True)

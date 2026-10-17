@@ -344,7 +344,7 @@ with tgb.Page() as page:
                     tgb.text("Очередь", class_name="panel-title")
                 tgb.input(
                     "{search}",
-                    label="Номер, тип или узел",
+                    label="Номер или тип",
                     change_delay=300,
                     class_name="queue-search",
                 )

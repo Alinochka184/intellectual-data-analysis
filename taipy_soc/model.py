@@ -161,10 +161,11 @@ def queue_rows(cards, order, search=""):
     if search.strip():
         query = search.strip().casefold()
         match = cards.id.astype(str).str.contains(query, regex=False)
-        for field in ["rule", "kind", "target"]:
-            match |= (
-                cards[field].str.casefold().str.contains(query, regex=False, na=False)
-            )
+        match |= (
+            cards.kind.str.replace("~~||~~", " / ", regex=False)
+            .str.casefold()
+            .str.contains(query, regex=False)
+        )
         cards = cards.loc[match]
     if order:
         fields, ascending = zip(*order)
