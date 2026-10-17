@@ -1,7 +1,6 @@
 """Check incident-dialog state transitions."""
 
 import importlib
-import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -37,7 +36,7 @@ class IncidentDialogTests(unittest.TestCase):
         self.state = SimpleNamespace(
             detail_open=False,
             detail_text=self.app.detail_text,
-            detail_link=self.app.detail_link,
+            detail_id=self.app.detail_id,
         )
         self.patch_cards = patch.object(self.app, "cards", self.cards)
         self.patch_cards.start()
@@ -45,7 +44,7 @@ class IncidentDialogTests(unittest.TestCase):
 
     def test_missing_incident_has_no_initial_link(self):
         self.app.open_details(self.state, 99)
-        self.assertIsNone(json.loads(self.state.detail_link)["id"])
+        self.assertIsNone(self.state.detail_id)
         self.assertIn("Инцидент не найден", self.state.detail_text)
         self.assertTrue(self.state.detail_open)
 
@@ -55,11 +54,11 @@ class IncidentDialogTests(unittest.TestCase):
         )
         with patch.object(self.app.pd, "read_parquet", return_value=details) as read:
             self.app.open_details(self.state, 42)
-            self.assertEqual(json.loads(self.state.detail_link)["id"], 42)
+            self.assertEqual(self.state.detail_id, 42)
             self.app.close_detail(self.state)
 
             self.app.open_details(self.state, 99)
-            self.assertIsNone(json.loads(self.state.detail_link)["id"])
+            self.assertIsNone(self.state.detail_id)
             self.assertIn("Инцидент не найден", self.state.detail_text)
             self.assertNotIn("Description 42", self.state.detail_text)
             self.assertTrue(self.state.detail_open)
@@ -67,10 +66,29 @@ class IncidentDialogTests(unittest.TestCase):
             self.app.close_detail(self.state)
 
             self.app.open_details(self.state, 42)
-            self.assertEqual(json.loads(self.state.detail_link)["id"], 42)
+            self.assertEqual(self.state.detail_id, 42)
             self.assertNotIn("Инцидент не найден", self.state.detail_text)
             self.assertIn("Description 42", self.state.detail_text)
             self.assertTrue(self.state.detail_open)
+
+    def test_native_bar_selection_toggles_the_source_dimension(self):
+        state = SimpleNamespace(
+            types_data=self.app.types_figure(self.cards), incident_types=[]
+        )
+        with patch.object(self.app, "refresh") as refresh:
+            self.app.on_chart_selection(state, "types_selection", [[0]])
+            self.assertEqual(state.incident_types, ["Scan"])
+            self.app.on_chart_selection(state, "types_selection", [[0]])
+            self.assertEqual(state.incident_types, [])
+            self.assertEqual(refresh.call_count, 2)
+
+    def test_native_queue_link_uses_the_source_row_index(self):
+        state = SimpleNamespace(queue_data=self.cards)
+        with patch.object(self.app, "open_details") as open_details:
+            self.app.on_queue_action(
+                state, "queue_data", {"reason": "button", "col": "incident", "index": 0}
+            )
+            open_details.assert_called_once_with(state, 42)
 
 
 if __name__ == "__main__":

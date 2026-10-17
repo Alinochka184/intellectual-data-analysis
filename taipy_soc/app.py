@@ -2,7 +2,6 @@
 
 import argparse
 import html
-import json
 
 import pandas as pd
 import taipy.gui.builder as tgb
@@ -18,23 +17,32 @@ from model import (
     comparison_figure,
     complete_days,
     load_cards,
-    queue_payload,
+    queue_table,
     rank_types,
     target_counts,
     target_label,
     targets_figure,
     types_figure,
-    update_sort,
 )
 from taipy.gui import Gui, hold_control, invoke_long_callback, notify, resume_control
-from widgets import SocWidgets
-
-Gui.add_library(SocWidgets())
 
 cards, snapshot = load_cards()
 FILTER_FIELDS = ("statuses", "severities", "incident_types", "days", "ages", "targets")
 FILTER_ARGUMENTS = dict(
     zip(FILTER_FIELDS, ["statuses", "severities", "kinds", "days", "ages", "targets"])
+)
+FILTER_OPTIONS = dict(
+    zip(
+        FILTER_FIELDS,
+        [
+            "status_options",
+            "severity_options",
+            "type_options",
+            "date_options",
+            "age_options",
+            "target_options",
+        ],
+    )
 )
 statuses = ["Open"]
 severities = []
@@ -43,12 +51,11 @@ days = []
 ages = []
 targets = []
 period = "30 дней"
-queue_sort = []
 search = ""
-queue_offset = 0
 detail_open = False
 detail_text = ""
-detail_link = json.dumps({"id": None})
+detail_id = None
+detail_label = ""
 status_options = list(STATUS_LABELS.items())
 severity_options = list(SEVERITY_LABELS.items())
 snapshot_label = f"{snapshot:%d.%m.%Y, %H:%M} MSK"
@@ -71,7 +78,7 @@ def selection_summary(values, labels):
     )
 
 
-def selection_groups(selections, ranked, window):
+def selection_values(selections, ranked, window):
     dates = sorted(set(window.strftime("%Y-%m-%d")) | set(selections["days"]))
     counts = target_counts(cards)
     hosts = counts.sum(axis=1).sort_values(ascending=False).index.tolist()
@@ -91,30 +98,20 @@ def selection_groups(selections, ranked, window):
         ("ages", "Возраст", [(value, value) for value in AGE_LABELS]),
         ("targets", "Цель", [(value, target_label(value)) for value in hosts]),
     ]
-    return {
-        "groups": [
-            {
-                "field": field,
-                "label": label,
-                "values": selections[field],
-                "options": [{"value": value, "label": text} for value, text in options],
-            }
-            for field, label, options in choices
-        ]
-    }
+    result = {"no_selections": not any(selections.values())}
+    for field, label, options in choices:
+        selected = [text for value, text in options if value in selections[field]]
+        result[FILTER_OPTIONS[field]] = options
+        result[f"selected_{field}_label"] = f"{label}: {', '.join(selected)}"
+    return result
 
 
-def make_queue(selections, order, query, offset):
-    revision = repr((selections, order, query))
-    return queue_payload(selected_cards(selections), order, query, offset, revision)
-
-
-def view_values(selections, period, order, query, offset):
+def view_values(selections, period, query):
     selected = selected_cards(selections)
+    queue = queue_table(selected, query)
     length = int(period.split()[0])
-    ranked = rank_types(cards, snapshot, length, selections["statuses"])
     window = complete_days(snapshot, length)
-    queue = make_queue(selections, order, query, offset)
+    ranked = rank_types(cards, snapshot, length, selections["statuses"])
     figures = {
         "arrivals_data": arrivals_figure(
             selected_cards(selections, exclude=("statuses", "days")),
@@ -133,14 +130,16 @@ def view_values(selections, period, order, query, offset):
             selections["incident_types"],
         ),
         "age_data": age_figure(
-            selected_cards(selections, exclude=("ages",)), selections["ages"]
+            selected_cards(selections, exclude=("ages",)),
+            selections["ages"],
         ),
         "targets_data": targets_figure(
-            selected_cards(selections, exclude=("targets",)), selections["targets"]
+            selected_cards(selections, exclude=("targets",)),
+            selections["targets"],
         ),
     }
     return {
-        **{field: figure.to_json() for field, figure in figures.items()},
+        **figures,
         "matching_count": f"{len(selected):,}".replace(",", " "),
         "matching_label": "Открытые инциденты"
         if selections["statuses"] == ["Open"]
@@ -150,31 +149,25 @@ def view_values(selections, period, order, query, offset):
         ),
         "older_count": f"{selected.age_days.gt(3).sum():,}".replace(",", " "),
         "sla_count": f"{selected.overdue.sum():,}".replace(",", " "),
-        "queue_data": json.dumps(queue, ensure_ascii=False),
-        "queue_offset": queue["offset"],
+        "queue_data": queue,
+        "queue_selection": [] if queue.empty else [0],
         "arrivals_title": f"Новые инциденты за {length} дней",
         "baseline_label": f"Среднее за {length - 1} дн.",
-        "type_options": [(value, value.replace("~~||~~", " / ")) for value in ranked],
         "status_summary": selection_summary(selections["statuses"], STATUS_LABELS),
         "severity_summary": selection_summary(
             selections["severities"], SEVERITY_LABELS
         ),
-        "type_summary": ", ".join(selections["incident_types"])
+        "type_summary": ", ".join(
+            value.replace("~~||~~", " / ") for value in selections["incident_types"]
+        )
         if len(selections["incident_types"]) < 2
         else f"Выбрано: {len(selections['incident_types'])}",
-        "selections_data": json.dumps(
-            selection_groups(selections, ranked, window), ensure_ascii=False
-        ),
-        "legend_data": json.dumps(
-            {
-                "items": [
-                    {"value": value, "label": label, "color": COLORS[value]}
-                    for value, label in SEVERITY_LABELS.items()
-                ],
-                "selected": selections["severities"],
-            },
-            ensure_ascii=False,
-        ),
+        **selection_values(selections, ranked, window),
+        **{
+            f"severity_{level}_class": f"severity-button severity-{level.lower()}"
+            + (" selected-severity" if level in selections["severities"] else "")
+            for level in COLORS
+        },
     }
 
 
@@ -182,9 +175,7 @@ globals().update(
     view_values(
         {field: globals()[field] for field in FILTER_FIELDS},
         period,
-        queue_sort,
         search,
-        queue_offset,
     )
 )
 
@@ -201,21 +192,19 @@ def finish_refresh(state, success, values):
         resume_control(state)
 
 
-def refresh(state, queue_only=False, reset_queue=True):
+def refresh(state, queue_only=False):
     selections = {field: getattr(state, field) for field in FILTER_FIELDS}
-    offset = 0 if reset_queue else state.queue_offset
     if queue_only:
-        queue = make_queue(selections, state.queue_sort, state.search, offset)
         with state:
-            state.queue_data = json.dumps(queue, ensure_ascii=False)
-            state.queue_offset = queue["offset"]
+            state.queue_data = queue_table(selected_cards(selections), state.search)
+            state.queue_selection = [0] if len(state.queue_data) else []
         return
     hold_control(state, message="Обновление…")
     try:
         invoke_long_callback(
             state,
             view_values,
-            (selections, state.period, state.queue_sort, state.search, offset),
+            (selections, state.period, state.search),
             finish_refresh,
         )
     except Exception:
@@ -247,27 +236,65 @@ def on_selection_action(state, control_id, payload):
     refresh(state)
 
 
+def clear_selection(state, control_id, payload):
+    on_selection_action(
+        state, control_id, {"type": "clear", "field": control_id.removeprefix("clear-")}
+    )
+
+
+def toggle_severity(state, control_id, payload):
+    on_selection_action(
+        state,
+        control_id,
+        {
+            "type": "toggle",
+            "field": "severities",
+            "value": control_id.removeprefix("severity-"),
+        },
+    )
+
+
 def reset_filters(state):
     with state:
         for field in FILTER_FIELDS:
             setattr(state, field, ["Open"] if field == "statuses" else [])
         state.period = "30 дней"
-        state.queue_sort = []
         state.search = ""
     refresh(state)
 
 
-def on_queue_action(state, control_id, payload):
-    if payload["type"] == "incident":
-        open_details(state, int(payload["incident"]))
-    elif payload["type"] == "sort":
-        state.queue_sort = update_sort(
-            state.queue_sort, payload["field"], payload["ascending"]
+def on_queue_action(state, variable, payload):
+    if payload["reason"] == "button" and payload["col"] == "incident":
+        open_details(state, int(state.queue_data.loc[payload["index"], "id"]))
+
+
+def severity_label(state, value, index, row, column):
+    return ["Крит.", "Выс.", "Сред.", "Низк.", "Не указана"][value]
+
+
+def age_style(state, value, index, row, column):
+    return "overdue-age" if row["overdue"] else ""
+
+
+def age_text(state, value, index, row, column):
+    return f"{value:.1f}".replace(".", ",")
+
+
+def on_chart_selection(state, variable, value):
+    chart_name = variable.removesuffix("_selection")
+    figure = getattr(state, chart_name + "_data")
+    points = [
+        figure.data[trace].customdata[index]
+        for trace, indices in enumerate(value)
+        if indices
+        for index in indices
+    ]
+    if points:
+        on_selection_action(state, variable, {"type": "toggle", **points[-1]})
+    elif figure.layout.meta:
+        on_selection_action(
+            state, variable, {"type": "clear", "field": figure.layout.meta["field"]}
         )
-        refresh(state, queue_only=True)
-    elif payload["type"] == "window":
-        state.queue_offset = payload["offset"]
-        refresh(state, queue_only=True, reset_queue=False)
 
 
 def close_detail(state):
@@ -277,7 +304,7 @@ def close_detail(state):
 def open_details(state, incident_id):
     match = cards.loc[cards.id.eq(incident_id)]
     if match.empty:
-        state.detail_link = json.dumps({"id": None})
+        state.detail_id = None
         state.detail_text = (
             "**Инцидент не найден**\n\nВ выгрузке нет инцидента с таким номером."
         )
@@ -308,7 +335,8 @@ def open_details(state, incident_id):
         text += f"**Узел:** `{row.target}`\n\n"
     if pd.notna(details["Описание инцидента"]):
         text += html.escape(details["Описание инцидента"]) + "\n\n"
-    state.detail_link = json.dumps({"id": incident_id})
+    state.detail_id = incident_id
+    state.detail_label = f"Инцидент № {incident_id}"
     state.detail_text = text
     state.detail_open = True
 
@@ -319,13 +347,55 @@ def on_navigate(state, page_name, params):
     return page_name
 
 
-def chart(value, chart_id):
-    tgb.soc_widgets.chart(value, on_action=on_selection_action, id=chart_id)
+CHART_NAMES = ("targets", "age", "types", "comparison", "arrivals")
+for chart_name in CHART_NAMES:
+    globals()[chart_name + "_selection"] = []
+
+
+def chart(name):
+    tgb.chart(
+        figure="{" + name + "_data}",
+        selected="{" + name + "_selection}",
+        on_change=on_chart_selection,
+        height="100%",
+        class_name="panel-chart",
+        id=name + "-chart",
+        plot_config={
+            "displayModeBar": False,
+            "responsive": True,
+            "scrollZoom": False,
+            "displaylogo": False,
+        },
+    )
 
 
 with tgb.Page() as page:
     with tgb.part(class_name="soc-shell"):
-        tgb.soc_widgets.selections("{selections_data}", on_action=on_selection_action)
+        with tgb.part(class_name="selection-strip"):
+            tgb.text("Выбрано:", class_name="selection-caption")
+            with tgb.part(render="{no_selections}"):
+                tgb.text("Все инциденты")
+            for field in FILTER_FIELDS:
+                with tgb.part(
+                    render="{bool(" + field + ")}", class_name="selection-chip"
+                ):
+                    tgb.selector(
+                        "{" + field + "}",
+                        lov="{" + FILTER_OPTIONS[field] + "}",
+                        multiple=True,
+                        dropdown=True,
+                        filter=True,
+                        value_by_id=True,
+                        selection_message="{selected_" + field + "_label}",
+                        class_name="selection-editor",
+                        id="selected-" + field,
+                    )
+                    tgb.button(
+                        "×",
+                        on_action=clear_selection,
+                        id="clear-" + field,
+                        class_name="clear-selection",
+                    )
         with tgb.part(class_name="page-header"):
             with tgb.part(class_name="brand"):
                 tgb.text("Инциденты SOC", class_name="brand-title")
@@ -384,26 +454,48 @@ with tgb.Page() as page:
                         change_delay=300,
                         class_name="queue-search",
                     )
-                tgb.soc_widgets.queue("{queue_data}", on_action=on_queue_action)
+                tgb.table(
+                    "{queue_data}",
+                    selected="{queue_selection}",
+                    columns={
+                        "incident": {"index": 0, "title": "Номер"},
+                        "kind": {"index": 1, "title": "Тип"},
+                        "priority": {"index": 2, "title": "Уровень", "format": "%s"},
+                        "age_days": {"index": 3, "title": "Суток", "format": "%s"},
+                        "created": {"index": 4, "title": "Создан"},
+                    },
+                    auto_loading=True,
+                    editable=False,
+                    on_edit=False,
+                    on_add=False,
+                    on_delete=False,
+                    height="100%",
+                    date_format="dd.MM.yyyy HH:mm",
+                    format_fn__priority=severity_label,
+                    format_fn__age_days=age_text,
+                    cell_class_name__age_days=age_style,
+                    on_action=on_queue_action,
+                    class_name="queue-control",
+                )
             with tgb.part(class_name="panel targets-panel"):
                 with tgb.part(class_name="panel-header"):
                     tgb.text("Повторяющиеся активные цели", class_name="panel-title")
-                chart("{targets_data}", "targets-chart")
+                chart("targets")
             with tgb.part(class_name="panel age-panel"):
                 with tgb.part(class_name="panel-header"):
                     tgb.text("Возраст инцидентов", class_name="panel-title")
-                chart("{age_data}", "age-chart")
+                chart("age")
         with tgb.part(class_name="bottom-row"):
             with tgb.part(class_name="panel types-panel"):
                 with tgb.part(class_name="panel-header"):
                     tgb.text("Типы инцидентов", class_name="panel-title")
-                chart("{types_data}", "types-chart")
+                chart("types")
             with tgb.part(class_name="panel comparison-panel"):
                 with tgb.part(class_name="panel-header"):
                     tgb.text(
                         "Типы инцидентов за сутки и в среднем", class_name="panel-title"
                     )
-                chart("{comparison_data}", "comparison-chart")
+                chart("comparison")
             with tgb.part(class_name="panel arrivals-panel"):
                 with tgb.part(class_name="panel-header"):
                     tgb.text("{arrivals_title}", class_name="panel-title")
@@ -412,12 +504,19 @@ with tgb.Page() as page:
                         lov=["7 дней", "30 дней"],
                         class_name="period-toggle",
                     )
-                chart("{arrivals_data}", "arrivals-chart")
+                chart("arrivals")
         with tgb.part(class_name="footer-row"):
             with tgb.part(class_name="comparison-key"):
                 tgb.text("За 24 часа", class_name="current-key")
                 tgb.text("{baseline_label}", class_name="baseline-key")
-            tgb.soc_widgets.legend("{legend_data}", on_action=on_selection_action)
+            with tgb.part(class_name="severity-key"):
+                for level, label in SEVERITY_LABELS.items():
+                    tgb.button(
+                        label,
+                        on_action=toggle_severity,
+                        id="severity-" + level,
+                        class_name="{severity_" + level + "_class}",
+                    )
     with tgb.dialog(
         "{detail_open}",
         title="Карточка инцидента",
@@ -426,7 +525,8 @@ with tgb.Page() as page:
         width="780px",
         class_name="incident-dialog",
     ):
-        tgb.soc_widgets.incident_link("{detail_link}", on_action=on_queue_action)
+        with tgb.part(render="{detail_id is not None}"):
+            tgb.text("{detail_label}", class_name="detail-card-id")
         tgb.text("{detail_text}", mode="md")
 
 
@@ -439,6 +539,7 @@ if __name__ == "__main__":
         host="127.0.0.1",
         port=args.port,
         dark_mode=False,
+        time_zone="Europe/Moscow",
         use_reloader=False,
         run_browser=False,
         watermark="",

@@ -14,13 +14,11 @@ from model import (
     comparison_figure,
     complete_days,
     period_cards,
-    queue_payload,
-    queue_rows,
+    queue_table,
     rank_types,
     row_layout,
     targets_figure,
     types_figure,
-    update_sort,
 )
 
 
@@ -114,40 +112,20 @@ class DashboardTests(unittest.TestCase):
             rank_types(self.cards, self.snapshot, 30, ["Closed"])[0], "Scan"
         )
 
-    def test_queue_preserves_old_incidents_and_sorts(self):
-        rows = queue_rows(
-            cohort(self.cards, statuses=["Open"]),
-            [("priority", True), ("age_days", False)],
-        )
-        self.assertEqual(rows.id.tolist(), [1, 6, 2, 5])
-        self.assertGreater(rows.iloc[0].age_days, 30)
-        self.assertEqual(
-            queue_rows(self.cards, [("created", False)], "scan").id.tolist(), [5, 2, 3]
-        )
+    def test_native_queue_preserves_old_incidents_and_numeric_sort_values(self):
+        table = queue_table(cohort(self.cards, statuses=["Open"]))
+        self.assertEqual(table.id.tolist(), [1, 2, 5, 6])
+        self.assertGreater(table.iloc[0].age_days, 30)
+        self.assertEqual(table.sort_values("priority").iloc[0].id, 1)
+        self.assertEqual(table.sort_values("created").iloc[0].id, 1)
+        self.assertIsNone(table.created.dt.tz)
+        self.assertTrue(table.iloc[0].overdue)
 
-    def test_queue_search_does_not_match_hidden_rule_or_target_fields(self):
-        self.assertTrue(queue_rows(self.cards, [], "host-a").empty)
-        self.assertTrue(queue_rows(self.cards, [], "network").empty)
-        self.assertEqual(queue_rows(self.cards, [], "2").id.tolist(), [2])
-
-    def test_sorting_remembers_previous_fields_and_toggles(self):
-        order = update_sort([], "age_days", False)
-        order = update_sort(order, "priority", True)
-        self.assertEqual(order, [("priority", True), ("age_days", False)])
-        self.assertEqual(
-            update_sort(order, "priority", False),
-            [("priority", False), ("age_days", False)],
-        )
-        self.assertEqual(update_sort(order, "priority", True), [("age_days", False)])
-
-    def test_queue_window_shows_creation_time_and_keeps_overdue_flag(self):
-        payload = queue_payload(self.cards, [], offset=0)
-        self.assertEqual(payload["count"], 6)
-        self.assertEqual(payload["rows"][0]["id"], 1)
-        self.assertEqual(payload["rows"][0]["created"], "01.08.2025 00:00")
-        self.assertTrue(payload["rows"][0]["overdue"])
-        self.assertEqual(queue_payload(self.cards, [], "absent")["count"], 0)
-        self.assertEqual(queue_payload(self.cards, [], offset=4)["rows"][0]["id"], 5)
+    def test_queue_search_matches_only_visible_number_and_type(self):
+        self.assertTrue(queue_table(self.cards, "host-a").empty)
+        self.assertTrue(queue_table(self.cards, "network").empty)
+        self.assertEqual(queue_table(self.cards, "2").id.tolist(), [2])
+        self.assertEqual(queue_table(self.cards, "scan").id.tolist(), [2, 3, 5])
 
     def test_chart_dimensions_filter_with_and_and_or(self):
         self.assertEqual(
@@ -177,7 +155,7 @@ class DashboardTests(unittest.TestCase):
                 self.assertTrue(
                     all(point["field"] == field for point in trace.customdata)
                 )
-                self.assertEqual(trace.hoverinfo, "none")
+                self.assertTrue(trace.hovertemplate)
 
     def test_multiline_labels_have_larger_row_allocation(self):
         positions, extent = row_layout(
@@ -201,8 +179,10 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(figure.layout.hovermode, "closest")
         for trace in figure.data:
             self.assertTrue(all(value > 0 for value in trace.y))
-            self.assertEqual(trace.hoverinfo, "none")
-            self.assertIsNone(trace.hovertemplate)
+            self.assertTrue(trace.hovertemplate)
+            self.assertTrue(
+                all(text.count("<extra>") == 1 for text in trace.hovertemplate)
+            )
 
     def test_histogram_handles_empty_moscow_time_windows(self):
         cards = self.cards.copy()
@@ -225,7 +205,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(figure.layout.hovermode, "closest")
         for trace in figure.data:
             self.assertTrue(all(value > 0 for value in trace.x))
-            self.assertEqual(trace.hoverinfo, "none")
+            self.assertTrue(trace.hovertemplate)
 
     def test_comparison_uses_previous_days_as_daily_average(self):
         counts = comparison_counts(self.cards, self.snapshot, 7)
@@ -245,7 +225,7 @@ class DashboardTests(unittest.TestCase):
                     self.assertEqual(position, positions[category])
                 positions[category] = position
             self.assertTrue(all(value > 0 for value in trace.x))
-            self.assertEqual(trace.hoverinfo, "none")
+            self.assertTrue(trace.hovertemplate)
         self.assertEqual(len(positions), 2)
 
     def test_figures_have_only_bars_white_background_and_no_grid(self):

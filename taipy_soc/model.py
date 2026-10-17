@@ -168,13 +168,7 @@ def rank_types(cards, snapshot, days, statuses=()):
     )
 
 
-def update_sort(order, field, ascending):
-    current = next((item[1] for item in order if item[0] == field), None)
-    remaining = [item for item in order if item[0] != field]
-    return remaining if current == ascending else [(field, ascending), *remaining]
-
-
-def queue_rows(cards, order, search=""):
+def queue_table(cards, search=""):
     if search.strip():
         query = search.strip().casefold()
         match = cards.id.astype(str).str.contains(query, regex=False)
@@ -184,43 +178,46 @@ def queue_rows(cards, order, search=""):
             .str.contains(query, regex=False)
         )
         cards = cards.loc[match]
-    if order:
-        fields, ascending = zip(*order)
-        cards = cards.sort_values(
-            list(fields), ascending=list(ascending), kind="stable", na_position="last"
-        )
-    return cards
+    table = cards[["id", "kind", "priority", "age_days", "created", "overdue"]].copy()
+    table["incident"] = table.id.map(lambda value: f"[{value}](/?incident={value})")
+    table["kind"] = table.kind.str.replace("~~||~~", " / ", regex=False)
+    table["created"] = table.created.dt.tz_localize(None)
+    return table.reset_index(drop=True)
 
 
-def queue_payload(cards, order, search="", offset=0, revision=0):
-    selected = queue_rows(cards, order, search)
-    offset = min(max(0, int(offset)), max(0, len(selected) - 1))
-    short = {
-        "Critical": "Крит.",
-        "High": "Выс.",
-        "Medium": "Сред.",
-        "Low": "Низк.",
-        "Unspecified": "Не указана",
-    }
-    rows = []
-    for row in selected.iloc[offset : offset + 100].itertuples():
-        rows.append(
-            {
-                "id": int(row.id),
-                "kind": row.kind.replace("~~||~~", " / "),
-                "severity": short[row.severity],
-                "age": f"{row.age_days:.1f}".replace(".", ","),
-                "overdue": bool(row.overdue),
-                "created": row.created.strftime("%d.%m.%Y %H:%M"),
-            }
-        )
-    return {
-        "rows": rows,
-        "count": len(selected),
-        "offset": offset,
-        "sort": order,
-        "revision": str(revision),
-    }
+def interactive_figure(figure):
+    groups = {}
+    for trace in figure.data:
+        values = trace.x if trace.orientation == "h" else trace.y
+        for point, value in zip(trace.customdata, values):
+            key = (point["field"], point["value"])
+            count = (
+                (f"{value:,.2f}" if value < 1 else f"{value:,.1f}")
+                .rstrip("0")
+                .rstrip(".")
+            )
+            count = count.replace(",", " ").replace(".", ",")
+            groups.setdefault(key, []).append(
+                f'<span style="color:{trace.marker.color}">■</span> '
+                f"{html.escape(trace.name)}: {count}"
+            )
+    for trace in figure.data:
+        templates = []
+        for point in trace.customdata:
+            key = (point["field"], point["value"])
+            rows = groups[key]
+            if figure.layout.barmode == "stack":
+                rows = list(reversed(rows))
+            title = (
+                pd.Timestamp(point["value"]).strftime("%d.%m.%Y") + "<br>"
+                if point["field"] == "days"
+                else ""
+            )
+            templates.append(title + "<br>".join(rows) + "<extra></extra>")
+        trace.hovertemplate = templates
+        trace.selected = dict(marker=dict(opacity=1))
+        trace.unselected = dict(marker=dict(opacity=1))
+    return figure
 
 
 def base_figure(left=40, bottom=24):
@@ -234,6 +231,11 @@ def base_figure(left=40, bottom=24):
         plot_bgcolor="white",
         showlegend=False,
         hovermode="closest",
+        hoverlabel=dict(
+            bgcolor="white", bordercolor="#D9DFE6", font=dict(size=FONT_SIZE)
+        ),
+        clickmode="event+select",
+        dragmode=False,
         separators=", ",
         xaxis=dict(
             showgrid=False,
@@ -340,7 +342,7 @@ def arrivals_figure(cards, snapshot, days, selected_days=()):
         range=[dates[0] - pd.Timedelta(hours=12), dates[-1] + pd.Timedelta(hours=12)],
     )
     figure.update_yaxes(rangemode="tozero", nticks=4)
-    return figure
+    return interactive_figure(figure)
 
 
 def axis_label(value, width=32):
@@ -423,7 +425,7 @@ def stacked_figure(counts, labels, dimension, chosen=()):
     figure.update_layout(barmode="stack")
     set_row_axis(figure, labels, positions, extent, dimension, counts.index)
     figure.update_xaxes(range=[0, totals.max() * 1.17], visible=False)
-    return figure
+    return interactive_figure(figure)
 
 
 def types_figure(cards, chosen=()):
@@ -531,4 +533,4 @@ def comparison_figure(cards, snapshot, days, chosen=()):
     figure.update_layout(barmode="overlay")
     set_row_axis(figure, labels, positions, extent, "incident_types", counts.index)
     figure.update_xaxes(rangemode="tozero", nticks=4)
-    return figure
+    return interactive_figure(figure)
