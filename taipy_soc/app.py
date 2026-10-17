@@ -286,7 +286,11 @@ def on_queue_action(state, variable, payload):
 
 
 def severity_label(state, value, index, row, column):
-    return ["Крит.", "Выс.", "Сред.", "Низк.", "Не указана"][value]
+    return ["Крит.", "Выс.", "Сред.", "Низк.", "Не указана"][int(value)]
+
+
+def severity_style(state, value, index, row, column):
+    return "urgent-severity" if value in (0, 1) else ""
 
 
 def age_style(state, value, index, row, column):
@@ -490,6 +494,7 @@ with tgb.Page() as page:
                         "created": {"index": 4, "title": "Создан"},
                     },
                     auto_loading=True,
+                    size="medium",
                     editable=False,
                     on_edit=False,
                     on_add=False,
@@ -497,6 +502,7 @@ with tgb.Page() as page:
                     height="100%",
                     date_format="dd.MM.yyyy HH:mm",
                     format_fn__priority=severity_label,
+                    cell_class_name__priority=severity_style,
                     format_fn__age_days=age_text,
                     cell_class_name__age_days=age_style,
                     on_action=on_queue_action,
