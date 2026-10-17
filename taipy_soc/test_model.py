@@ -4,6 +4,8 @@ import unittest
 
 import pandas as pd
 from model import (
+    AGE_BOUNDS,
+    AGE_LABELS,
     COLORS,
     age_figure,
     arrivals_figure,
@@ -15,6 +17,8 @@ from model import (
     queue_payload,
     queue_rows,
     rank_types,
+    row_layout,
+    targets_figure,
     types_figure,
     update_sort,
 )
@@ -66,6 +70,11 @@ class DashboardTests(unittest.TestCase):
         self.cards["age_days"] = (
             self.snapshot - self.cards.created
         ).dt.total_seconds() / 86400
+
+        self.cards["created_day"] = self.cards.created.dt.strftime("%Y-%m-%d")
+        self.cards["age_bucket"] = pd.cut(
+            self.cards.age_days * 24, AGE_BOUNDS, labels=AGE_LABELS, right=False
+        )
 
     def test_complete_days_exclude_partial_snapshot_day(self):
         dates = complete_days(self.snapshot, 30)
@@ -139,6 +148,50 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(payload["rows"][0]["overdue"])
         self.assertEqual(queue_payload(self.cards, [], "absent")["count"], 0)
         self.assertEqual(queue_payload(self.cards, [], offset=4)["rows"][0]["id"], 5)
+
+    def test_chart_dimensions_filter_with_and_and_or(self):
+        self.assertEqual(
+            cohort(self.cards, days=["2025-09-01", "2025-09-02"]).id.tolist(), [2, 6]
+        )
+        self.assertEqual(
+            cohort(self.cards, days=["2025-09-01"], targets=["host-a"]).id.tolist(), [2]
+        )
+        self.assertEqual(
+            cohort(self.cards, ages=["Более 3 суток"], statuses=["Open"]).id.tolist(),
+            [1],
+        )
+        self.assertEqual(
+            cohort(self.cards, targets=["host-a", "host-e"]).id.tolist(), [2, 6]
+        )
+
+    def test_bar_clicks_carry_exact_dimension_values(self):
+        figures = [
+            (arrivals_figure(self.cards, self.snapshot, 30), "days"),
+            (types_figure(self.cards), "incident_types"),
+            (age_figure(self.cards), "ages"),
+            (comparison_figure(self.cards, self.snapshot, 30), "incident_types"),
+        ]
+        for figure, field in figures:
+            self.assertEqual(figure.layout.meta["field"], field)
+            for trace in figure.data:
+                self.assertTrue(
+                    all(point["field"] == field for point in trace.customdata)
+                )
+                self.assertEqual(trace.hoverinfo, "none")
+
+    def test_multiline_labels_have_larger_row_allocation(self):
+        positions, extent = row_layout(
+            ["Short", "Two<br>lines", "Three<br>separate<br>lines"]
+        )
+        self.assertGreater(positions[2] - positions[1], positions[1] - positions[0])
+        self.assertGreater(extent, positions[-1])
+
+    def test_recurring_targets_count_incidents_once_per_host(self):
+        cards = self.cards.copy()
+        cards.loc[cards.id.eq(1), "target"] = "host-a~~||~~host-a"
+        figure = targets_figure(cards)
+        self.assertEqual(sum(sum(trace.x) for trace in figure.data), 2)
+        self.assertEqual(figure.layout.meta["values"], ["host-a"])
 
     def test_histogram_labels_every_day_and_omits_zero_hover_rows(self):
         figure = arrivals_figure(self.cards, self.snapshot, 30)

@@ -1,7 +1,6 @@
 """Incident cohorts and bar charts for the SOC dashboard."""
 
 import html
-import re
 import textwrap
 from pathlib import Path
 
@@ -47,11 +46,11 @@ STATUS_LABELS = {
     "Closed": "Закрытые",
 }
 COLORS = {
-    "Critical": "#D62828",
-    "High": "#A88B8B",
-    "Medium": "#8094A7",
-    "Low": "#C2C9D0",
-    "Unspecified": "#E0E3E7",
+    "Critical": "#C71E42",
+    "High": "#B76C80",
+    "Medium": "#657589",
+    "Low": "#BAC5D0",
+    "Unspecified": "#E2E7EC",
 }
 PHASES = {
     "Ожидание": "Waiting",
@@ -62,8 +61,10 @@ PHASES = {
     "Устранение": "Remediation",
 }
 INK = "#25313F"
-CURRENT = "#607D98"
-BASELINE = "#C2C9D0"
+CURRENT = "#454545"
+BASELINE = "#AAA6A2"
+AGE_LABELS = ["До 1 часа", "1–4 часа", "4–24 часа", "1–3 суток", "Более 3 суток"]
+AGE_BOUNDS = [0, 1, 4, 24, 72, np.inf]
 FONT_SIZE = 12
 MONTHS = [
     "янв",
@@ -105,11 +106,15 @@ def load_cards(path=DATA_PATH):
         cards[field] = cards[field].dt.tz_convert("Europe/Moscow")
     snapshot = cards[["created", "closed", "assigned"]].max().max()
     cards["age_days"] = (snapshot - cards.created).dt.total_seconds() / 86400
+    cards["created_day"] = cards.created.dt.strftime("%Y-%m-%d")
+    cards["age_bucket"] = pd.cut(
+        cards.age_days * 24, AGE_BOUNDS, labels=AGE_LABELS, right=False
+    )
     cards["overdue"] = cards.sla.eq("True")
     return cards, snapshot
 
 
-def cohort(cards, severities=(), kinds=(), statuses=()):
+def cohort(cards, severities=(), kinds=(), statuses=(), days=(), ages=(), targets=()):
     selected = cards
     if severities:
         selected = selected.loc[selected.severity.isin(severities)]
@@ -121,6 +126,18 @@ def cohort(cards, severities=(), kinds=(), statuses=()):
             accepted.remove("Open")
             accepted.update(PHASES.values())
         selected = selected.loc[selected.status.isin(accepted)]
+    if days:
+        selected = selected.loc[selected.created_day.isin(days)]
+    if ages:
+        selected = selected.loc[selected.age_bucket.isin(ages)]
+    if targets:
+        accepted_targets = set(targets)
+        match = selected.target.str.split("~~||~~", regex=False).map(
+            lambda values: (
+                isinstance(values, list) and bool(accepted_targets.intersection(values))
+            )
+        )
+        selected = selected.loc[match]
     return selected
 
 
@@ -206,21 +223,17 @@ def queue_payload(cards, order, search="", offset=0, revision=0):
     }
 
 
-def base_figure(left=40, bottom=34):
+def base_figure(left=40, bottom=24):
     figure = go.Figure()
     figure.update_layout(
         template="none",
         autosize=True,
-        margin=dict(l=left, r=26, t=8, b=bottom),
+        margin=dict(l=left, r=28, t=6, b=bottom),
         font=dict(family="sans-serif", size=FONT_SIZE, color=INK),
         paper_bgcolor="white",
         plot_bgcolor="white",
         showlegend=False,
-        hoverlabel=dict(
-            bgcolor="white",
-            bordercolor="white",
-            font=dict(size=FONT_SIZE, family="sans-serif"),
-        ),
+        hovermode="closest",
         separators=", ",
         xaxis=dict(
             showgrid=False, zeroline=False, showline=False, ticks="", fixedrange=True
@@ -259,8 +272,8 @@ def day_ticks(dates, limit=30):
     return shown, labels
 
 
-def arrivals_figure(cards, snapshot, days):
-    figure = base_figure(bottom=43)
+def arrivals_figure(cards, snapshot, days, selected_days=()):
+    figure = base_figure(bottom=40)
     dates = complete_days(snapshot, days)
     window = period_cards(cards, snapshot, days)
     counts = pd.crosstab(window.created.dt.floor("D"), window.severity).reindex(
@@ -270,103 +283,184 @@ def arrivals_figure(cards, snapshot, days):
         if level not in counts:
             continue
         positive = counts[level].gt(0)
-        if positive.any():
+        values = dates[positive]
+        if len(values):
             figure.add_trace(
                 go.Bar(
-                    x=dates[positive],
+                    x=values,
                     y=counts.loc[positive, level].tolist(),
                     width=86400000 * 0.72,
-                    marker_color=COLORS[level],
-                    marker_line_color="white",
-                    marker_line_width=1,
+                    marker=dict(
+                        color=COLORS[level],
+                        line=dict(color="white", width=1),
+                        opacity=[
+                            1
+                            if not selected_days
+                            or date.strftime("%Y-%m-%d") in selected_days
+                            else 0.25
+                            for date in values
+                        ],
+                    ),
                     name=SEVERITY_LABELS[level],
                     hoverinfo="none",
+                    customdata=[
+                        {"field": "days", "value": date.strftime("%Y-%m-%d")}
+                        for date in values
+                    ],
                 )
             )
     ticks, labels = day_ticks(dates)
-    figure.update_layout(barmode="stack", hovermode="closest", bargap=0.28)
+    figure.update_layout(
+        barmode="stack",
+        bargap=0.28,
+        meta={
+            "field": "days",
+            "axis": "x",
+            "values": dates.strftime("%Y-%m-%d").tolist(),
+        },
+    )
     figure.update_xaxes(
         tickmode="array",
+        tickangle=0,
         tickvals=ticks,
         ticktext=labels,
-        hoverformat="%d.%m.%Y",
         range=[dates[0] - pd.Timedelta(hours=12), dates[-1] + pd.Timedelta(hours=12)],
     )
     figure.update_yaxes(rangemode="tozero", nticks=4)
     return figure
 
 
-def axis_label(value):
-    label = re.sub(r"\s*\([^)]*\)", "", value).replace("~~||~~", " / ")
+def axis_label(value, width=32):
+    label = value.replace("~~||~~", " / ")
     return "<br>".join(
-        html.escape(line) for line in textwrap.wrap(label, 26, break_long_words=False)
+        html.escape(line)
+        for line in textwrap.wrap(
+            label, width, break_long_words=True, break_on_hyphens=False
+        )
     )
 
 
-def stacked_figure(counts, labels, left):
+def row_layout(labels):
+    heights = np.array([1.0 + label.count("<br>") * 0.9 for label in labels]) + 0.65
+    return np.cumsum(heights) - heights / 2, heights.sum()
+
+
+def label_margin(labels):
+    longest = max(
+        len(html.unescape(line)) for label in labels for line in label.split("<br>")
+    )
+    return int(longest * FONT_SIZE * 0.57 + 12)
+
+
+def set_row_axis(figure, labels, positions, extent, dimension, values):
+    figure.update_yaxes(
+        tickmode="array",
+        tickvals=positions.tolist(),
+        ticktext=labels,
+        range=[extent, 0],
+        automargin=True,
+    )
+    figure.update_layout(meta={"field": dimension, "axis": "y", "values": list(values)})
+
+
+def stacked_figure(counts, labels, dimension, chosen=()):
     if counts.empty or not counts.to_numpy().sum():
         return empty_figure()
-    figure = base_figure(left=left)
+    positions, extent = row_layout(labels)
+    figure = base_figure(left=label_margin(labels), bottom=5)
     for level in reversed(COLORS):
         if level not in counts:
             continue
         positive = counts[level].gt(0)
-        if positive.any():
+        categories = counts.index[positive]
+        if len(categories):
             figure.add_trace(
                 go.Bar(
                     x=counts.loc[positive, level].tolist(),
-                    y=counts.index[positive].tolist(),
+                    y=positions[positive].tolist(),
                     orientation="h",
-                    width=0.52,
-                    marker_color=COLORS[level],
-                    marker_line_color="white",
-                    marker_line_width=1,
+                    width=0.7,
+                    marker=dict(
+                        color=COLORS[level],
+                        line=dict(color="white", width=1),
+                        opacity=[
+                            1 if not chosen or category in chosen else 0.25
+                            for category in categories
+                        ],
+                    ),
                     name=SEVERITY_LABELS[level],
                     hoverinfo="none",
+                    customdata=[
+                        {"field": dimension, "value": category}
+                        for category in categories
+                    ],
                 )
             )
     totals = counts.sum(axis=1)
-    for category, total in totals.items():
+    for position, total in zip(positions, totals):
         if total:
             figure.add_annotation(
                 x=int(total),
-                y=category,
+                y=position,
                 text=f" {int(total):,}".replace(",", " "),
                 xanchor="left",
                 showarrow=False,
                 font=dict(size=FONT_SIZE),
             )
-    figure.update_layout(barmode="stack", hovermode="closest")
-    figure.update_yaxes(
-        type="category",
-        categoryorder="array",
-        categoryarray=counts.index.tolist(),
-        autorange="reversed",
-        tickmode="array",
-        tickvals=counts.index.tolist(),
-        ticktext=labels,
-    )
-    figure.update_xaxes(range=[0, totals.max() * 1.18], visible=False)
+    figure.update_layout(barmode="stack")
+    set_row_axis(figure, labels, positions, extent, dimension, counts.index)
+    figure.update_xaxes(range=[0, totals.max() * 1.17], visible=False)
     return figure
 
 
-def types_figure(cards):
+def types_figure(cards, chosen=()):
     if cards.empty:
         return empty_figure()
-    top = cards.kind.value_counts().head(6).index
-    counts = pd.crosstab(cards.kind, cards.severity).reindex(top)
-    return stacked_figure(counts, [axis_label(label) for label in top], left=178)
-
-
-def age_figure(cards):
-    if cards.empty:
-        return empty_figure()
-    labels = ["До 1 часа", "1–4 часа", "4–24 часа", "1–3 суток", "Более 3 суток"]
-    age = pd.cut(
-        cards.age_days * 24, [0, 1, 4, 24, 72, np.inf], labels=labels, right=False
+    top = list(dict.fromkeys([*chosen, *cards.kind.value_counts().index]))[:6]
+    counts = pd.crosstab(cards.kind, cards.severity).reindex(top, fill_value=0)
+    return stacked_figure(
+        counts, [axis_label(label) for label in top], "incident_types", chosen
     )
-    counts = pd.crosstab(age, cards.severity).reindex(labels, fill_value=0)
-    return stacked_figure(counts, labels, left=98)
+
+
+def age_figure(cards, chosen=()):
+    if cards.empty:
+        return empty_figure()
+    counts = pd.crosstab(cards.age_bucket, cards.severity).reindex(
+        AGE_LABELS, fill_value=0
+    )
+    return stacked_figure(counts, AGE_LABELS, "ages", chosen)
+
+
+def target_counts(cards):
+    active = (
+        cards.loc[cards.status.ne("Closed"), ["id", "target", "severity"]]
+        .dropna(subset=["target"])
+        .copy()
+    )
+    active["target"] = active.target.str.split("~~||~~", regex=False)
+    active = active.explode("target").drop_duplicates(["id", "target"])
+    active = active.loc[active.target.ne("")]
+    return pd.crosstab(active.target, active.severity)
+
+
+def target_label(value):
+    return " / ".join(part for part in value.split("\\") if part)
+
+
+def targets_figure(cards, chosen=()):
+    counts = target_counts(cards)
+    if counts.empty:
+        return empty_figure()
+    recurring = counts.loc[counts.sum(axis=1).gt(1)]
+    ranked = recurring.sum(axis=1).sort_values(ascending=False).index
+    top = list(dict.fromkeys([*chosen, *ranked]))[:5]
+    counts = counts.reindex(top, fill_value=0)
+    labels = [
+        "<br>".join(axis_label(part, 22) for part in value.split("\\") if part)
+        for value in top
+    ]
+    return stacked_figure(counts, labels, "targets", chosen)
 
 
 def comparison_counts(cards, snapshot, days):
@@ -385,38 +479,42 @@ def comparison_counts(cards, snapshot, days):
     return counts.sort_values("increase", ascending=False).head(6)
 
 
-def comparison_figure(cards, snapshot, days):
+def comparison_figure(cards, snapshot, days, chosen=()):
     counts = comparison_counts(cards, snapshot, days)
     if counts.empty:
         return empty_figure()
-    figure = base_figure(left=176)
-    for field, label, color in [
-        ("current", "За 24 часа", CURRENT),
-        ("baseline", f"Среднее за {days - 1} дн.", BASELINE),
+    labels = [axis_label(value) for value in counts.index]
+    positions, extent = row_layout(labels)
+    figure = base_figure(left=label_margin(labels))
+    for field, label, color, shift in [
+        ("current", "За 24 часа", CURRENT, -0.21),
+        ("baseline", f"Среднее за {days - 1} дн.", BASELINE, 0.21),
     ]:
         positive = counts[field].gt(0)
-        if positive.any():
+        categories = counts.index[positive]
+        if len(categories):
             figure.add_trace(
                 go.Bar(
                     x=counts.loc[positive, field].tolist(),
-                    y=counts.index[positive].tolist(),
+                    y=(positions[positive] + shift).tolist(),
                     orientation="h",
-                    marker_color=color,
+                    width=0.32,
+                    marker=dict(
+                        color=color,
+                        opacity=[
+                            1 if not chosen or category in chosen else 0.25
+                            for category in categories
+                        ],
+                    ),
                     name=label,
                     hoverinfo="none",
-                    offsetgroup=field,
-                    width=0.3,
+                    customdata=[
+                        {"field": "incident_types", "value": category}
+                        for category in categories
+                    ],
                 )
             )
-    figure.update_layout(barmode="group", hovermode="closest")
-    figure.update_yaxes(
-        type="category",
-        categoryorder="array",
-        categoryarray=counts.index.tolist(),
-        autorange="reversed",
-        tickmode="array",
-        tickvals=counts.index.tolist(),
-        ticktext=[axis_label(value) for value in counts.index],
-    )
+    figure.update_layout(barmode="overlay")
+    set_row_axis(figure, labels, positions, extent, "incident_types", counts.index)
     figure.update_xaxes(rangemode="tozero", nticks=4)
     return figure

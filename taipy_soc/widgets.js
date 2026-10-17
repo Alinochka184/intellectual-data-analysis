@@ -8,10 +8,12 @@
         api.useDispatchRequestUpdateOnFirstRender(
             dispatch, props.id, context, props.updateVars, props.updateVarName
         );
-        const model = JSON.parse(api.useDynamicProperty(props.value, props.defaultValue));
-        const send = payload => dispatch(api.createSendActionNameAction(
+        const React = window.TaipyGuiDependencies(props.reactModule);
+        const value = api.useDynamicProperty(props.value, props.defaultValue);
+        const model = React.useMemo(() => JSON.parse(value), [value]);
+        const send = React.useCallback(payload => dispatch(api.createSendActionNameAction(
             props.id, context, { action: props.onAction, ...payload }
-        ));
+        )), [dispatch, context, props.id, props.onAction]);
         return [model, send];
     }
 
@@ -93,5 +95,130 @@
         }, "Инцидент № " + model.id);
     }
 
-    window.SocWidgets = { Queue, IncidentLink };
+    function Chart(props) {
+        const React = window.TaipyGuiDependencies(props.reactModule);
+        const h = React.createElement;
+        const [model, send] = useModel(props);
+        const root = React.useRef(null);
+        const [width, setWidth] = React.useState(0);
+        React.useEffect(() => {
+            const resize = new ResizeObserver(entries => setWidth(entries[0].contentRect.width));
+            resize.observe(root.current);
+            return () => resize.disconnect();
+        }, []);
+        const figure = React.useMemo(() => {
+            const result = structuredClone(model);
+            if (result.layout.meta && result.layout.meta.field === "days" && width) {
+                const axis = result.layout.xaxis;
+                const limit = Math.max(1, Math.floor((width - result.layout.margin.l - result.layout.margin.r) / 14.5));
+                const step = Math.max(1, Math.ceil(axis.tickvals.length / limit));
+                axis.tickvals = axis.tickvals.filter((_, index) => index % step === 0);
+                axis.ticktext = axis.ticktext.filter((_, index) => index % step === 0);
+                result.layout.meta.values = result.layout.meta.values.filter((_, index) => index % step === 0);
+            }
+            return result;
+        }, [model, width]);
+        React.useEffect(() => {
+            let graph;
+            const click = event => {
+                if (event.points.length && event.points[0].customdata) {
+                    send({ type: "toggle", ...event.points[0].customdata });
+                }
+            };
+            const attach = () => {
+                const candidate = root.current.querySelector(".js-plotly-plot");
+                if (candidate && typeof candidate.on === "function") {
+                    graph = candidate;
+                    graph.on("plotly_click", click);
+                    observer.disconnect();
+                }
+            };
+            const observer = new MutationObserver(attach);
+            observer.observe(root.current, { childList: true, subtree: true });
+            attach();
+            return () => {
+                observer.disconnect();
+                if (graph) graph.removeListener("plotly_click", click);
+            };
+        }, [send]);
+        function tickClick(event) {
+            const meta = figure.layout.meta;
+            if (!meta) return;
+            const tick = event.target.closest("." + meta.axis + "tick");
+            if (!tick) return;
+            const index = [...root.current.querySelectorAll("." + meta.axis + "tick")].indexOf(tick);
+            send({ type: "toggle", field: meta.field, value: meta.values[index] });
+        }
+        return h("div", { className: "panel-chart", ref: root, onClickCapture: tickClick },
+            h(window.TaipyGui.Chart, {
+                figure: [figure], height: "100%", width: "100%",
+                plotConfig: JSON.stringify({ displayModeBar: false, responsive: true, scrollZoom: false, displaylogo: false }),
+                className: "chart-surface"
+            })
+        );
+    }
+
+    function Selections(props) {
+        const React = window.TaipyGuiDependencies(props.reactModule);
+        const h = React.createElement;
+        const [model, send] = useModel(props);
+        const [open, setOpen] = React.useState(null);
+        const [query, setQuery] = React.useState("");
+        const [anchor, setAnchor] = React.useState({ left: 0, top: 0 });
+        const root = React.useRef(null);
+        React.useEffect(() => {
+            const outside = event => { if (!root.current.contains(event.target)) setOpen(null); };
+            const escape = event => { if (event.key === "Escape") setOpen(null); };
+            document.addEventListener("pointerdown", outside);
+            document.addEventListener("keydown", escape);
+            return () => {
+                document.removeEventListener("pointerdown", outside);
+                document.removeEventListener("keydown", escape);
+            };
+        }, []);
+        const visible = model.groups.filter(group => group.values.length);
+        const group = model.groups.find(item => item.field === open);
+        function expand(event, field) {
+            const rect = event.currentTarget.getBoundingClientRect();
+            setAnchor({ left: Math.min(rect.left, innerWidth - 360), top: rect.bottom + 4 });
+            setQuery("");
+            setOpen(open === field ? null : field);
+        }
+        return h("div", { className: "selection-strip", ref: root },
+            h("span", { className: "selection-caption" }, "Выбрано:"),
+            visible.length === 0 ? h("span", null, "Все инциденты") :
+                visible.map(item => {
+                    const labels = item.options.filter(option => item.values.includes(option.value)).map(option => option.label);
+                    return h("div", { key: item.field, className: "selection-chip" },
+                        h("button", { type: "button", "aria-expanded": open === item.field,
+                            onClick: event => expand(event, item.field) }, item.label + ": " + labels.join(", "), " ▾"),
+                        h("button", { type: "button", className: "clear-selection", "aria-label": "Убрать выбор: " + item.label,
+                            onClick: () => { setOpen(null); send({ type: "clear", field: item.field }); } }, "×")
+                    );
+                }),
+            group ? h("div", { className: "selection-popup", style: anchor },
+                h("input", { value: query, placeholder: "Найти", "aria-label": "Найти значение", onChange: event => setQuery(event.target.value) }),
+                h("div", { role: "listbox", "aria-label": group.label, "aria-multiselectable": true },
+                    group.options.filter(option => option.label.toLocaleLowerCase("ru").includes(query.toLocaleLowerCase("ru"))).map(option =>
+                        h("button", { key: option.value, type: "button", role: "option", "aria-selected": group.values.includes(option.value),
+                            onClick: () => send({ type: "toggle", field: group.field, value: option.value }) },
+                            h("span", { className: "selection-check", "aria-hidden": true }, group.values.includes(option.value) ? "✓" : ""), option.label)
+                    )
+                )
+            ) : null
+        );
+    }
+
+    function Legend(props) {
+        const React = window.TaipyGuiDependencies(props.reactModule);
+        const h = React.createElement;
+        const [model, send] = useModel(props);
+        return h("div", { className: "severity-key" }, model.items.map(item =>
+            h("button", { key: item.value, type: "button", className: model.selected.includes(item.value) ? "selected-severity" : "",
+                "aria-pressed": model.selected.includes(item.value), onClick: () => send({ type: "toggle", field: "severities", value: item.value }) },
+                h("span", { className: "severity-swatch", style: { background: item.color } }), item.label)
+        ));
+    }
+
+    window.SocWidgets = { Queue, IncidentLink, Chart, Selections, Legend };
 }());
