@@ -23,7 +23,6 @@ FIELDS = {
     "Наименование": "rule",
     "Hostname Цели": "target",
     "SLA просрочен (взятие в работу)": "sla",
-    "SLA по взятию в работу Атаки": "sla_limit",
 }
 SEVERITIES = {
     "Критическая": "Critical",
@@ -107,7 +106,6 @@ def load_cards(path=DATA_PATH):
     snapshot = cards[["created", "closed", "assigned"]].max().max()
     cards["age_days"] = (snapshot - cards.created).dt.total_seconds() / 86400
     cards["overdue"] = cards.sla.eq("True")
-    cards["sla_minutes"] = cards.sla_limit / 60000
     return cards, snapshot
 
 
@@ -195,9 +193,7 @@ def queue_payload(cards, order, search="", offset=0, revision=0):
                 "severity": short[row.severity],
                 "age": f"{row.age_days:.1f}".replace(".", ","),
                 "overdue": bool(row.overdue),
-                "sla": "Не указан"
-                if pd.isna(row.sla_minutes)
-                else f"{row.sla_minutes:g} мин".replace(".", ","),
+                "created": row.created.strftime("%d.%m.%Y %H:%M"),
             }
         )
     return {

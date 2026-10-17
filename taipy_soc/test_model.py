@@ -58,7 +58,6 @@ class DashboardTests(unittest.TestCase):
                 ],
                 "target": [None, "host-a", "host-b", "host-c", "host-d", "host-e"],
                 "overdue": [True, False, False, False, False, False],
-                "sla_minutes": [15, 10, float("nan"), 15, 5, 10],
             }
         )
         self.cards["priority"] = self.cards.severity.map(
@@ -127,13 +126,12 @@ class DashboardTests(unittest.TestCase):
         )
         self.assertEqual(update_sort(order, "priority", True), [("age_days", False)])
 
-    def test_queue_window_keeps_source_sla_and_overdue_flag(self):
+    def test_queue_window_shows_creation_time_and_keeps_overdue_flag(self):
         payload = queue_payload(self.cards, [], offset=0)
         self.assertEqual(payload["count"], 6)
         self.assertEqual(payload["rows"][0]["id"], 1)
-        self.assertEqual(payload["rows"][0]["sla"], "15 мин")
+        self.assertEqual(payload["rows"][0]["created"], "01.08.2025 00:00")
         self.assertTrue(payload["rows"][0]["overdue"])
-        self.assertEqual(payload["rows"][2]["sla"], "Не указан")
         self.assertEqual(queue_payload(self.cards, [], "absent")["count"], 0)
         self.assertEqual(queue_payload(self.cards, [], offset=4)["rows"][0]["id"], 5)
 

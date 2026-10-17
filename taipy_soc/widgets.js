@@ -31,7 +31,7 @@
         const rowHeight = 32;
         const columns = [
             ["id", "Номер"], ["kind", "Тип"], ["priority", "Уровень"],
-            ["age_days", "Суток"], ["sla_minutes", "Лимит SLA"]
+            ["age_days", "Суток"], ["created", "Создан"]
         ];
         function scroll(event) {
             const offset = Math.floor(event.currentTarget.scrollTop / rowHeight / 100) * 100;
@@ -72,7 +72,7 @@
                             h("div", { role: "cell", className: "queue-kind" }, row.kind),
                             h("div", { role: "cell" }, row.severity),
                             h("div", { role: "cell", className: row.overdue ? "overdue-age" : "" }, row.age),
-                            h("div", { role: "cell" }, row.sla)
+                            h("div", { role: "cell" }, row.created)
                         ))
                     )
                 )
