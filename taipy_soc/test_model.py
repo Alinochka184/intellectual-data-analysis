@@ -192,6 +192,7 @@ class DashboardTests(unittest.TestCase):
         figure = targets_figure(cards)
         self.assertEqual(sum(sum(trace.x) for trace in figure.data), 2)
         self.assertEqual(figure.layout.meta["values"], ["host-a"])
+        self.assertEqual(figure.layout.hovermode, "closest")
 
     def test_histogram_labels_every_day_and_omits_zero_hover_rows(self):
         figure = arrivals_figure(self.cards, self.snapshot, 30)
@@ -201,6 +202,7 @@ class DashboardTests(unittest.TestCase):
         for trace in figure.data:
             self.assertTrue(all(value > 0 for value in trace.y))
             self.assertEqual(trace.hoverinfo, "none")
+            self.assertIsNone(trace.hovertemplate)
 
     def test_histogram_handles_empty_moscow_time_windows(self):
         cards = self.cards.copy()
@@ -220,8 +222,10 @@ class DashboardTests(unittest.TestCase):
     def test_age_buckets_preserve_all_incidents(self):
         figure = age_figure(self.cards)
         self.assertEqual(sum(sum(trace.x) for trace in figure.data), len(self.cards))
+        self.assertEqual(figure.layout.hovermode, "closest")
         for trace in figure.data:
             self.assertTrue(all(value > 0 for value in trace.x))
+            self.assertEqual(trace.hoverinfo, "none")
 
     def test_comparison_uses_previous_days_as_daily_average(self):
         counts = comparison_counts(self.cards, self.snapshot, 7)
@@ -229,6 +233,20 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(counts.loc["Scan", "baseline"], 1 / 6)
         self.assertEqual(counts.loc["Recent", "current"], 1)
         self.assertEqual(counts.loc["Recent", "baseline"], 0)
+
+    def test_comparison_groups_current_and_average_by_type(self):
+        figure = comparison_figure(self.cards, self.snapshot, 7)
+        self.assertEqual(figure.layout.hovermode, "closest")
+        positions = {}
+        for trace in figure.data:
+            for point, position in zip(trace.customdata, trace.y):
+                category = point["value"]
+                if category in positions:
+                    self.assertEqual(position, positions[category])
+                positions[category] = position
+            self.assertTrue(all(value > 0 for value in trace.x))
+            self.assertEqual(trace.hoverinfo, "none")
+        self.assertEqual(len(positions), 2)
 
     def test_figures_have_only_bars_white_background_and_no_grid(self):
         figures = [
@@ -245,6 +263,7 @@ class DashboardTests(unittest.TestCase):
                 self.assertFalse(axis.showgrid)
                 self.assertFalse(axis.showline)
                 self.assertFalse(axis.zeroline)
+                self.assertFalse(axis.showspikes)
             self.assertFalse(figure.layout.shapes)
 
 

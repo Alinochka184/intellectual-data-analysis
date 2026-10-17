@@ -8,7 +8,7 @@ nix-shell --run 'python taipy_soc/app.py'
 
 Open http://127.0.0.1:5011. Use `--port` to select another port. The app reads `data/iavd_incidents_raw_target.parquet` directly.
 
-The queue, recurring active targets, and incident ages occupy the upper row. Incident types, the daily comparison, and the 7/30-day histogram occupy the lower row. Filters sit beside the title, with current selections above them. The white layout has no panel borders, chart grids, or hover messages and fits desktop viewports of 1280×720 or larger. Critical incidents use red, high severity uses rose, and the remaining levels use cool greys. The daily comparison uses separate charcoal and warm-grey colors.
+The queue, recurring active targets, and incident ages occupy the upper row. Incident types, the daily comparison, and the 7/30-day histogram occupy the lower row. Filters sit beside the title, with current selections above them. The white layout has no panel borders or chart grids and fits desktop viewports of 1280×720 or larger. Compact hover cards show nonzero counts, with the date shown once in the histogram. They stay fixed within a category, including both daily-comparison bars, and use a thin outline without a shadow. Control tooltips remain hidden. Critical incidents use red, high severity uses rose, and the remaining levels use cool greys. The daily comparison uses separate charcoal and warm-grey colors.
 
 | Control | Scope |
 | --- | --- |

@@ -236,10 +236,20 @@ def base_figure(left=40, bottom=24):
         hovermode="closest",
         separators=", ",
         xaxis=dict(
-            showgrid=False, zeroline=False, showline=False, ticks="", fixedrange=True
+            showgrid=False,
+            zeroline=False,
+            showline=False,
+            showspikes=False,
+            ticks="",
+            fixedrange=True,
         ),
         yaxis=dict(
-            showgrid=False, zeroline=False, showline=False, ticks="", fixedrange=True
+            showgrid=False,
+            zeroline=False,
+            showline=False,
+            showspikes=False,
+            ticks="",
+            fixedrange=True,
         ),
     )
     return figure
@@ -499,9 +509,10 @@ def comparison_figure(cards, snapshot, days, chosen=()):
             figure.add_trace(
                 go.Bar(
                     x=counts.loc[positive, field].tolist(),
-                    y=(positions[positive] + shift).tolist(),
+                    y=positions[positive].tolist(),
                     orientation="h",
                     width=0.32,
+                    offset=shift - 0.16,
                     marker=dict(
                         color=color,
                         opacity=[

@@ -1,6 +1,8 @@
 (function () {
     "use strict";
 
+    const countFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
+
     function useModel(props) {
         const api = window.TaipyGui;
         const dispatch = api.useDispatch();
@@ -100,7 +102,14 @@
         const h = React.createElement;
         const [model, send] = useModel(props);
         const root = React.useRef(null);
+        const tooltipElement = React.useRef(null);
+        const activeTooltip = React.useRef(null);
+        const [tooltip, setTooltip] = React.useState(null);
         const [width, setWidth] = React.useState(0);
+        function hideTooltip() {
+            activeTooltip.current = null;
+            setTooltip(null);
+        }
         React.useEffect(() => {
             const resize = new ResizeObserver(entries => setWidth(entries[0].contentRect.width));
             resize.observe(root.current);
@@ -118,18 +127,65 @@
             }
             return result;
         }, [model, width]);
+        React.useLayoutEffect(() => {
+            if (!tooltip) return;
+            const element = tooltipElement.current;
+            const rect = element.getBoundingClientRect();
+            const left = tooltip.x + 12 + rect.width <= innerWidth - 8
+                ? tooltip.x + 12 : tooltip.x - rect.width - 12;
+            const top = tooltip.y + 12 + rect.height <= innerHeight - 8
+                ? tooltip.y + 12 : tooltip.y - rect.height - 12;
+            element.style.left = Math.max(8, Math.min(left, innerWidth - rect.width - 8)) + "px";
+            element.style.top = Math.max(8, Math.min(top, innerHeight - rect.height - 8)) + "px";
+        }, [tooltip]);
         React.useEffect(() => {
+            hideTooltip();
             let graph;
             const click = event => {
                 if (event.points.length && event.points[0].customdata) {
+                    hideTooltip();
                     send({ type: "toggle", ...event.points[0].customdata });
                 }
+            };
+            const hover = event => {
+                if (!event.points.length) return;
+                const group = event.points[0].customdata;
+                const key = JSON.stringify([group.field, group.value]);
+                if (activeTooltip.current && activeTooltip.current.key === key) return;
+                const rows = model.data.flatMap(trace => {
+                    const index = trace.customdata.findIndex(point => point.field === group.field && point.value === group.value);
+                    if (index < 0) return [];
+                    const value = trace.orientation === "h" ? trace.x[index] : trace.y[index];
+                    return value > 0 ? [{ label: trace.name, value: countFormat.format(value), color: trace.marker.color }] : [];
+                });
+                if (model.layout.barmode === "stack") rows.reverse();
+                let bounds = null;
+                let y = event.event.clientY;
+                if (model.layout.meta.axis === "y") {
+                    const centers = [...root.current.querySelectorAll(".ytick")].map(tick => {
+                        const rect = tick.getBoundingClientRect();
+                        return rect.top + rect.height / 2;
+                    });
+                    const index = model.layout.meta.values.indexOf(group.value);
+                    const rect = root.current.getBoundingClientRect();
+                    bounds = {
+                        top: index === 0 ? rect.top : (centers[index - 1] + centers[index]) / 2,
+                        bottom: index === centers.length - 1 ? rect.bottom : (centers[index] + centers[index + 1]) / 2
+                    };
+                    y = centers[index];
+                }
+                activeTooltip.current = { key, bounds };
+                setTooltip({
+                    rows, x: event.event.clientX, y,
+                    title: group.field === "days" ? group.value.split("-").reverse().join(".") : null
+                });
             };
             const attach = () => {
                 const candidate = root.current.querySelector(".js-plotly-plot");
                 if (candidate && typeof candidate.on === "function") {
                     graph = candidate;
                     graph.on("plotly_click", click);
+                    graph.on("plotly_hover", hover);
                     observer.disconnect();
                 }
             };
@@ -138,9 +194,18 @@
             attach();
             return () => {
                 observer.disconnect();
-                if (graph) graph.removeListener("plotly_click", click);
+                if (graph) {
+                    graph.removeListener("plotly_click", click);
+                    graph.removeListener("plotly_hover", hover);
+                }
             };
-        }, [send]);
+        }, [send, model, width]);
+        function pointerMove(event) {
+            const active = activeTooltip.current;
+            if (active && active.bounds && (event.clientY < active.bounds.top || event.clientY > active.bounds.bottom)) {
+                hideTooltip();
+            }
+        }
         function tickClick(event) {
             const meta = figure.layout.meta;
             if (!meta) return;
@@ -149,12 +214,27 @@
             const index = [...root.current.querySelectorAll("." + meta.axis + "tick")].indexOf(tick);
             send({ type: "toggle", field: meta.field, value: meta.values[index] });
         }
-        return h("div", { className: "panel-chart", ref: root, onClickCapture: tickClick },
+        const chart = React.useMemo(() =>
             h(window.TaipyGui.Chart, {
                 figure: [figure], height: "100%", width: "100%",
                 plotConfig: JSON.stringify({ displayModeBar: false, responsive: true, scrollZoom: false, displaylogo: false }),
                 className: "chart-surface"
-            })
+            }), [figure]
+        );
+        return h("div", {
+            className: "panel-chart", ref: root, onClickCapture: tickClick,
+            onPointerMove: pointerMove, onPointerLeave: hideTooltip
+        }, chart,
+            tooltip ? h("div", {
+                className: "chart-tooltip", role: "tooltip", ref: tooltipElement,
+                style: { left: tooltip.x, top: tooltip.y }
+            },
+                tooltip.title ? h("div", { className: "chart-tooltip-title" }, tooltip.title) : null,
+                tooltip.rows.map(row => h("div", { className: "chart-tooltip-row", key: row.label },
+                    h("span", { className: "chart-tooltip-swatch", style: { background: row.color } }),
+                    h("span", null, row.label), h("span", { className: "chart-tooltip-value" }, row.value)
+                ))
+            ) : null
         );
     }
 
