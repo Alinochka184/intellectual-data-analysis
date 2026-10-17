@@ -129,10 +129,10 @@ class DashboardTests(unittest.TestCase):
         figure = arrivals_figure(self.cards, self.snapshot, 30)
         self.assertEqual(len(figure.layout.xaxis.tickvals), 30)
         self.assertEqual(sum(sum(trace.y) for trace in figure.data), 4)
-        self.assertEqual(figure.layout.hovermode, "x unified")
+        self.assertEqual(figure.layout.hovermode, "closest")
         for trace in figure.data:
             self.assertTrue(all(value > 0 for value in trace.y))
-            self.assertNotIn("%{x", trace.hovertemplate)
+            self.assertEqual(trace.hoverinfo, "none")
 
     def test_age_buckets_preserve_all_incidents(self):
         figure = age_figure(self.cards)

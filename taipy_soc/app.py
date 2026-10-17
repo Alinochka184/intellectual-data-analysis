@@ -57,7 +57,7 @@ detail_text = ""
 status_options = list(STATUS_LABELS.items())
 severity_options = list(SEVERITY_LABELS.items())
 sort_options = list(SORT_LABELS.items())
-snapshot_label = f"Срез на {snapshot:%d.%m.%Y, %H:%M} UTC"
+snapshot_label = f"{snapshot:%d.%m.%Y, %H:%M} MSK"
 plot_config = {
     "displayModeBar": False,
     "responsive": True,
@@ -231,13 +231,13 @@ def on_navigate(state, page_name, params):
     text = (
         f"**Критичность:** {SEVERITY_LABELS[row.severity]}\n\n"
         f"**Статус:** {STATUS_LABELS[row.status]}\n\n"
-        f"**Создан:** {row.created:%d.%m.%Y %H:%M} UTC\n\n"
+        f"**Создан:** {row.created:%d.%m.%Y %H:%M} MSK\n\n"
         f"**Тип:** {html.escape(row.kind)}\n\n"
         f"**Правило в источнике:** {html.escape(row.rule)}\n\n"
         f"**Вердикт:** {html.escape(verdict)}\n\n"
     )
     if pd.notna(row.closed):
-        text += f"**Закрыт:** {row.closed:%d.%m.%Y %H:%M} UTC\n\n"
+        text += f"**Закрыт:** {row.closed:%d.%m.%Y %H:%M} MSK\n\n"
     if pd.notna(row.target):
         text += f"**Узел:** `{row.target}`\n\n"
     if pd.notna(details["Описание инцидента"]):
@@ -273,7 +273,6 @@ with tgb.Page() as page:
                 value_by_id=True,
                 selection_message="{status_summary}",
                 class_name="status-filter",
-                hover_text="Можно выбрать несколько статусов. Пустой выбор — все статусы. Статус влияет на показатели, возраст, типы и очередь, но не на число новых инцидентов.",
             )
             tgb.selector(
                 "{severities}",
@@ -284,7 +283,6 @@ with tgb.Page() as page:
                 value_by_id=True,
                 selection_message="{severity_summary}",
                 class_name="severity-filter",
-                hover_text="Можно выбрать несколько уровней. Пустой выбор — все уровни. Фильтр применяется ко всем диаграммам и очереди.",
             )
             tgb.selector(
                 "{incident_types}",
@@ -295,7 +293,6 @@ with tgb.Page() as page:
                 value_by_id=True,
                 selection_message="{type_summary}",
                 class_name="type-filter",
-                hover_text="Можно выбрать несколько типов. Пустой выбор — все типы. Сначала идут типы с наибольшим числом критических инцидентов за выбранный период и для выбранных статусов.",
             )
             tgb.button("Сбросить", on_action=reset_filters, class_name="reset-button")
         with tgb.part(class_name="kpi-row"):
@@ -310,7 +307,6 @@ with tgb.Page() as page:
                     tgb.text(
                         label,
                         class_name="kpi-label",
-                        hover_text="{sla_note}" if number == "sla_count" else "",
                     )
         with tgb.part(class_name="top-row"):
             with tgb.part(class_name="panel arrivals-panel"):
@@ -318,13 +314,11 @@ with tgb.Page() as page:
                     tgb.text(
                         "{arrivals_title}",
                         class_name="panel-title",
-                        hover_text="{date_range}",
                     )
                     tgb.toggle(
                         "{period}",
                         lov=["7 дней", "30 дней"],
                         class_name="period-toggle",
-                        hover_text="Период меняет гистограмму, сравнение суточных значений и порядок типов в фильтре. Очередь включает инциденты любого возраста.",
                     )
                 tgb.chart(
                     figure="{arrivals_plot}",
@@ -338,7 +332,6 @@ with tgb.Page() as page:
                     tgb.text(
                         "Возраст инцидентов",
                         class_name="panel-title",
-                        hover_text="Время с момента создания до даты среза. Применяются все фильтры, кроме периода.",
                     )
                 tgb.chart(
                     figure="{age_plot}",
@@ -393,14 +386,12 @@ with tgb.Page() as page:
                         "←",
                         on_action=previous_page,
                         active="{previous_active}",
-                        hover_text="Предыдущие",
                         class_name="page-button",
                     )
                     tgb.button(
                         "→",
                         on_action=next_page,
                         active="{next_active}",
-                        hover_text="Следующие",
                         class_name="page-button",
                     )
                 with tgb.part(class_name="queue-content"):

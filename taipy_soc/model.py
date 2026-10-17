@@ -108,6 +108,8 @@ def load_cards(path=DATA_PATH):
     cards.loc[closed, "status"] = "Closed"
     cards["severity"] = cards.severity.map(SEVERITIES)
     cards["priority"] = cards.severity.map({level: i for i, level in enumerate(COLORS)})
+    for field in ["created", "closed", "assigned"]:
+        cards[field] = cards[field].dt.tz_convert("Europe/Moscow")
     snapshot = cards[["created", "closed", "assigned"]].max().max()
     cards["age_days"] = (snapshot - cards.created).dt.total_seconds() / 86400
     cards["overdue"] = cards.sla.eq("True")
@@ -275,12 +277,14 @@ def arrivals_figure(cards, snapshot, days):
                     y=counts.loc[positive, level].tolist(),
                     width=86400000 * 0.72,
                     marker_color=COLORS[level],
+                    marker_line_color="white",
+                    marker_line_width=1,
                     name=SEVERITY_LABELS[level],
-                    hovertemplate=SEVERITY_LABELS[level] + ": %{y:,.0f}<extra></extra>",
+                    hoverinfo="none",
                 )
             )
     ticks, labels = day_ticks(dates)
-    figure.update_layout(barmode="stack", hovermode="x unified", bargap=0.28)
+    figure.update_layout(barmode="stack", hovermode="closest", bargap=0.28)
     figure.update_xaxes(
         tickmode="array",
         tickvals=ticks,
@@ -315,8 +319,10 @@ def stacked_figure(counts, labels, left):
                     orientation="h",
                     width=0.52,
                     marker_color=COLORS[level],
+                    marker_line_color="white",
+                    marker_line_width=1,
                     name=SEVERITY_LABELS[level],
-                    hovertemplate=SEVERITY_LABELS[level] + ": %{x:,.0f}<extra></extra>",
+                    hoverinfo="none",
                 )
             )
     totals = counts.sum(axis=1)
@@ -330,7 +336,7 @@ def stacked_figure(counts, labels, left):
                 showarrow=False,
                 font=dict(size=FONT_SIZE),
             )
-    figure.update_layout(barmode="stack", hovermode="y unified")
+    figure.update_layout(barmode="stack", hovermode="closest")
     figure.update_yaxes(
         type="category",
         categoryorder="array",
@@ -397,12 +403,12 @@ def comparison_figure(cards, snapshot, days):
                     orientation="h",
                     marker_color=color,
                     name=label,
-                    hovertemplate=label + ": %{x:,.1f}<extra></extra>",
+                    hoverinfo="none",
                     offsetgroup=field,
                     width=0.3,
                 )
             )
-    figure.update_layout(barmode="group", hovermode="y unified")
+    figure.update_layout(barmode="group", hovermode="closest")
     figure.update_yaxes(
         type="category",
         categoryorder="array",
