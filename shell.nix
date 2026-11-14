@@ -17,5 +17,6 @@ pkgs.mkShell {
 
   shellHook = ''
     export PATH="${pkgs.ruff}/bin:$PWD/.venv/bin:$PATH"
+    export PYTHONPATH="$PWD/.venv/lib/python3.11/site-packages"
   '';
 }
