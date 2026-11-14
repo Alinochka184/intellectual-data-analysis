@@ -87,9 +87,7 @@ class CorrectedExportTests(unittest.TestCase):
         self.raw.to_parquet(self.cards_path)
         self.predictions.to_parquet(self.predictions_path)
         self.data = load_ml_data(self.cards_path, self.predictions_path)
-        self.selections = {
-            field: [] for field in ["severities", "categories", "rules", "scores"]
-        }
+        self.selections = {field: [] for field in ["severities", "categories", "rules"]}
         self.dates = ["2025-10-31", "2025-11-29"]
 
     def test_join_retains_cards_and_counts_unmatched_predictions(self):
@@ -130,10 +128,19 @@ class CorrectedExportTests(unittest.TestCase):
         self.assertEqual(
             self.data.select(selections, self.dates).id.tolist(), [101, 102, 105, 108]
         )
-        selections = {**self.selections, "scores": ["0–18", "30–50"]}
-        self.assertEqual(
-            self.data.select(selections, self.dates).id.tolist(), [103, 104, 107]
+
+    def test_score_range_and_threshold_apply_before_outcome_counts(self):
+        selected = self.data.select(
+            self.selections, self.dates, score_range=[17, 85], threshold=0.5
         )
+        self.assertEqual(selected.id.tolist(), [102, 103, 105, 107, 108])
+        self.assertEqual(
+            confusion_counts(selected), {"TP": 0, "FN": 1, "FP": 1, "TN": 0}
+        )
+        with self.assertRaises(ValueError):
+            self.data.select(self.selections, self.dates, score_range=[90, 10])
+        with self.assertRaises(ValueError):
+            self.data.select(self.selections, self.dates, threshold=1.1)
 
     def test_history_excludes_selected_incident_and_nonbinary_labels(self):
         selected = self.data.select(self.selections, self.dates)

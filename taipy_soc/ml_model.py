@@ -4,6 +4,7 @@ import html
 import json
 import textwrap
 from dataclasses import dataclass
+from itertools import pairwise
 
 import numpy as np
 import pandas as pd
@@ -30,8 +31,7 @@ CARDS_PATH = DATA_PATH.with_name("iavd_incidents_raw3_target.parquet")
 PREDICTIONS_PATH = DATA_PATH.with_name("MODEL_PREDICTIONS_target.parquet")
 MODEL_THRESHOLD = 0.18
 SCORE_HIGHLIGHT = 0.85
-SCORE_BOUNDS = [0, 0.18, 0.3, 0.5, 0.7, 0.9, np.inf]
-SCORE_LABELS = ["0–18", "18–30", "30–50", "50–70", "70–90", "90–100"]
+SCORE_BREAKS = np.arange(10, 100, 20) / 100
 CATEGORY_LABELS = {
     "Атака на инфраструтуру": "Атака на инфраструктуру",
     "Управление УЗ": "Управление учётными записями",
@@ -67,7 +67,8 @@ def number(value):
 
 
 def percentage(value, digits=1):
-    return f"{100 * value:.{digits}f}".replace(".", ",")
+    text = f"{100 * value:g}" if digits is None else f"{100 * value:.{digits}f}"
+    return text.replace(".", ",")
 
 
 def recorded_rules(value):
@@ -81,6 +82,30 @@ def recorded_rules(value):
     return tuple(dict.fromkeys(values)) if values else ("Не указано",)
 
 
+def score_limits(score_range):
+    if len(score_range) != 2 or not 0 <= score_range[0] <= score_range[1] <= 100:
+        raise ValueError("The score range must have ordered endpoints within [0, 100].")
+    return score_range[0] / 100, score_range[1] / 100
+
+
+def classify(cards, threshold):
+    if not 0 <= threshold <= 1:
+        raise ValueError("The decision threshold must be within [0, 1].")
+    result = cards.copy()
+    result["predicted"] = result.score.ge(threshold).astype(int)
+    result["outcome"] = pd.Series(pd.NA, index=result.index, dtype="string")
+    for actual, predicted, outcome in [
+        (1, 1, "TP"),
+        (1, 0, "FN"),
+        (0, 1, "FP"),
+        (0, 0, "TN"),
+    ]:
+        result.loc[
+            result.actual.eq(actual) & result.predicted.eq(predicted), "outcome"
+        ] = outcome
+    return result
+
+
 @dataclass(frozen=True)
 class ModelData:
     cards: pd.DataFrame
@@ -88,13 +113,20 @@ class ModelData:
     prediction_count: int
     unmatched_predictions: int
 
-    def select(self, selections, date_range, exclude=()):
+    def select(
+        self,
+        selections,
+        date_range,
+        exclude=(),
+        *,
+        score_range=(0, 100),
+        threshold=MODEL_THRESHOLD,
+    ):
         dates = selected_dates(date_range)
         selected = self.cards.loc[self.cards.assessed_day.between(dates[0], dates[-1])]
         fields = {
             "severities": "severity",
             "categories": "category",
-            "scores": "score_band",
         }
         for field, column in fields.items():
             if field not in exclude and selections[field]:
@@ -102,7 +134,9 @@ class ModelData:
         if "rules" not in exclude and selections["rules"]:
             rules = set(selections["rules"])
             selected = selected.loc[selected.rules.map(rules.intersection).astype(bool)]
-        return selected
+        lower, upper = score_limits(score_range)
+        selected = selected.loc[selected.score.between(lower, upper)]
+        return classify(selected, threshold)
 
 
 def load_ml_data(cards_path=CARDS_PATH, predictions_path=PREDICTIONS_PATH):
@@ -145,19 +179,7 @@ def load_ml_data(cards_path=CARDS_PATH, predictions_path=PREDICTIONS_PATH):
     ).dt.tz_convert("Europe/Moscow")
     merged = cards.merge(predictions, on="id", validate="one_to_one")
     merged["assessed_day"] = merged.assessed.dt.strftime("%Y-%m-%d")
-    merged["score_band"] = pd.cut(
-        merged.score, SCORE_BOUNDS, labels=SCORE_LABELS, right=False
-    )
-    merged["outcome"] = pd.Series(pd.NA, index=merged.index, dtype="string")
-    for actual, predicted, outcome in [
-        (1, 1, "TP"),
-        (1, 0, "FN"),
-        (0, 1, "FP"),
-        (0, 0, "TN"),
-    ]:
-        merged.loc[
-            merged.actual.eq(actual) & merged.predicted.eq(predicted), "outcome"
-        ] = outcome
+    merged = classify(merged, MODEL_THRESHOLD)
     return ModelData(
         merged,
         predictions.assessed.max(),
@@ -225,13 +247,31 @@ def left_aligned_labels(figure):
     return figure
 
 
-def score_figure(cards, chosen=()):
+def score_figure(cards, score_range, threshold):
     alerts = cards.loc[cards.predicted.eq(1)]
     if alerts.empty:
         return empty_figure()
-    counts = pd.crosstab(alerts.score_band, alerts.severity).reindex(
-        SCORE_LABELS[1:], fill_value=0
+    lower, upper = score_limits(score_range)
+    lower = max(lower, threshold)
+    edges = [
+        lower,
+        *SCORE_BREAKS[(SCORE_BREAKS > lower) & (SCORE_BREAKS < upper)],
+        upper,
+    ]
+    intervals = {
+        f"{percentage(start, None)}–{percentage(end, None)}": [
+            round(100 * start, 10),
+            round(100 * end, 10),
+        ]
+        for start, end in pairwise(edges)
+    }
+    labels = list(intervals)
+    bands = pd.Categorical.from_codes(
+        np.searchsorted(edges[1:-1], alerts.score, side="right"),
+        categories=labels,
+        ordered=True,
     )
+    counts = pd.crosstab(bands, alerts.severity).reindex(labels, fill_value=0)
     figure = base_figure(bottom=40)
     for level in reversed(COLORS):
         if level not in counts:
@@ -246,12 +286,12 @@ def score_figure(cards, chosen=()):
                 marker=dict(
                     color=COLORS[level],
                     line=dict(color="white", width=1),
-                    opacity=[
-                        1 if not chosen or label in chosen else 0.25 for label in labels
-                    ],
                 ),
                 name=SEVERITY_LABELS[level],
-                customdata=[{"field": "scores", "value": label} for label in labels],
+                customdata=[
+                    {"field": "scores", "value": label, "interval": intervals[label]}
+                    for label in labels
+                ],
             )
         )
     for label, total in counts.sum(axis=1).items():
@@ -267,7 +307,10 @@ def score_figure(cards, chosen=()):
     figure.update_xaxes(
         type="category",
         categoryorder="array",
-        categoryarray=SCORE_LABELS[1:],
+        categoryarray=counts.index.tolist(),
+        tickmode="array",
+        tickvals=counts.index.tolist(),
+        range=[-0.5, len(counts) - 0.5],
         title=dict(text="Оценка ML, %", font=dict(size=FONT_SIZE)),
     )
     figure.update_yaxes(rangemode="tozero", nticks=4)

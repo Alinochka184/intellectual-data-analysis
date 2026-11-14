@@ -61,3 +61,24 @@
 .taipy-UIBlocker::before { content: ""; width: 18px; height: 18px; border: 2px solid #e2e7ec; border-top-color: #657589; border-radius: 50%; animation: loading-spin .8s linear infinite; }
 @keyframes loading-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .taipy-UIBlocker::before { animation: none; } }
+
+.soc-shell.ml-shell { grid-template-rows: 28px 72px 58px minmax(0, 1.04fr) minmax(0, 1fr) 24px; }
+.ml-score-control { padding: 0 4px; }
+.ml-score-axis { margin-top: 6px; }
+.ml-score-track { position: relative; height: 46px; }
+.ml-score-track > div { position: absolute; inset: 0; pointer-events: none; }
+.ml-score-track .taipy-slider { min-height: 0; height: 46px; width: 100%; margin: 0; }
+.ml-score-range { pointer-events: auto; }
+.ml-score-range .MuiSlider-root { color: #25313f; }
+.ml-score-range .MuiSlider-thumb { width: 10px; height: 10px; }
+.ml-score-track .MuiSlider-valueLabel { background: transparent; color: inherit; padding: 0; font-size: 12px; }
+.ml-score-track .MuiSlider-valueLabel::before { display: none; }
+.ml-score-range .MuiSlider-valueLabel { top: 14px; transform: none; }
+.ml-score-range .MuiSlider-thumb:has(input[aria-valuenow="0"]) .MuiSlider-valueLabel,
+.ml-score-range .MuiSlider-thumb:has(input[aria-valuenow="100"]) .MuiSlider-valueLabel { display: none; }
+.ml-score-threshold { pointer-events: none; }
+.ml-score-threshold .MuiSlider-rail, .ml-score-threshold .MuiSlider-track { display: none; }
+.ml-score-threshold .MuiSlider-thumb { pointer-events: auto; top: calc(50% - 6px); width: 14px; height: 12px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.ml-score-threshold .MuiSlider-thumb::before { width: 100%; height: 100%; background: #c71e42; clip-path: polygon(0 0, 100% 0, 50% 100%); border-radius: 0; box-shadow: none; }
+.ml-score-threshold .MuiSlider-thumb::after { width: 14px; height: 12px; }
+.ml-score-threshold .MuiSlider-valueLabel { top: -1px; color: #c71e42; transform: translateY(-100%) scale(1); }

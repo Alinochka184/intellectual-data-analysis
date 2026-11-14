@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 import ml_dashboard as page
 import test_datasets
 from ml_model import (
+    MODEL_THRESHOLD,
     alert_outcome_figure,
     confusion_figure,
     missed_figure,
@@ -41,6 +42,8 @@ class ModelPageTests(unittest.TestCase):
             "incident",
             "",
             self.dimensions,
+            [0, 100],
+            MODEL_THRESHOLD,
         )
         filtered = page.ml_view_values(
             self.selections,
@@ -48,6 +51,8 @@ class ModelPageTests(unittest.TestCase):
             "FN",
             "103",
             self.dimensions,
+            [0, 100],
+            MODEL_THRESHOLD,
         )
         for key in [
             "ml_cards_count",
@@ -73,7 +78,6 @@ class ModelPageTests(unittest.TestCase):
         self.assertEqual(state.ml_queue_view, "FP")
         self.assertIs(state.ml_matrix_figure, figure)
         refresh.assert_called_once_with(state, queue_only=True)
-
 
     def test_matrix_hover_names_each_queue_outcome(self):
         figure = confusion_figure(self.data.select(self.selections, self.dates))
@@ -119,21 +123,24 @@ class ModelPageTests(unittest.TestCase):
                     all(point["field"] == dimension for point in trace.customdata)
                 )
 
-    def test_dimension_switch_updates_only_its_chart(self):
+    def test_dimension_switch_updates_only_its_chart_and_keeps_score_controls(self):
         state = FakeState(
             ml_ready=True,
             ml_active=True,
             ml_applying=False,
             ml_filter_dates=self.dates,
+            ml_score_range=[0, 85],
+            ml_threshold=50,
             ml_missed_dimension="rules",
             ml_queue="unchanged",
             **{"ml_" + field: values for field, values in self.selections.items()},
         )
         page.on_ml_dimension(state, "ml_outcomes_dimension", "rules")
         self.assertEqual(state.ml_outcomes_figure.layout.meta["field"], "rules")
-        self.assertEqual(state.ml_outcomes_figure.data[0].name, "Подтверждённые")
+        self.assertEqual(state.ml_outcomes_figure.data[0].name, "Ложные")
         self.assertEqual(state.ml_missed_dimension, "rules")
         self.assertEqual(state.ml_queue, "unchanged")
+        self.assertEqual(state.ml_score_range, [0, 85])
 
     def test_rule_chart_click_filters_the_source_rule(self):
         cards = self.data.select(self.selections, self.dates)
@@ -151,6 +158,21 @@ class ModelPageTests(unittest.TestCase):
         self.assertEqual(state.ml_rules, ["Не указано"])
         refresh.assert_called_once_with(state)
 
+    def test_grouped_charts_recalculate_with_the_selected_threshold(self):
+        values = page.ml_view_values(
+            self.selections, self.dates, "all", "", self.dimensions, [0, 100], 0.95
+        )
+        self.assertEqual(values["ml_alerts_count"], "0")
+        self.assertFalse(values["ml_outcomes_figure"].data)
+        missed = values["ml_missed_figure"]
+        self.assertEqual(
+            sum(point["count"] for trace in missed.data for point in trace.customdata),
+            2,
+        )
+        categories = missed_figure(
+            self.data.select(self.selections, self.dates), "categories"
+        )
+        self.assertEqual(categories.layout.meta["field"], "categories")
 
     def test_native_queue_button_uses_the_source_row_index(self):
         state = SimpleNamespace(
@@ -165,6 +187,8 @@ class ModelPageTests(unittest.TestCase):
     def test_details_keep_fp_rate_beside_context_without_counting_the_case(self):
         state = FakeState(
             ml_filter_dates=self.dates,
+            ml_score_range=[0, 100],
+            ml_threshold=100 * MODEL_THRESHOLD,
             **{"ml_" + name: values for name, values in self.selections.items()},
         )
         page.open_ml_details(state, 101)
@@ -194,6 +218,8 @@ class ModelPageTests(unittest.TestCase):
             "all",
             "",
             self.dimensions,
+            [0, 100],
+            MODEL_THRESHOLD,
         )
         rows = values["ml_queue"].set_index("id")
         self.assertEqual(rows.loc[108, "predicted"], 1)
@@ -217,6 +243,8 @@ class ModelPageTests(unittest.TestCase):
     def test_queue_change_refreshes_the_native_partial(self):
         state = FakeState(
             ml_filter_dates=self.dates,
+            ml_score_range=[0, 100],
+            ml_threshold=100 * MODEL_THRESHOLD,
             ml_queue_view="TN",
             ml_search="",
             **{"ml_" + field: values for field, values in self.selections.items()},
@@ -232,6 +260,8 @@ class ModelPageTests(unittest.TestCase):
             ml_ready=True,
             ml_applying=False,
             ml_filter_dates=self.dates,
+            ml_score_range=[0, 100],
+            ml_threshold=100 * MODEL_THRESHOLD,
             ml_active=True,
             ml_refresh_version=2,
         )

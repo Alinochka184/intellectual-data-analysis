@@ -7,8 +7,8 @@ from ml_model import (
     MODEL_THRESHOLD,
     QUEUE_VIEWS,
     SCORE_HIGHLIGHT,
-    SCORE_LABELS,
     alert_outcome_figure,
+    classify,
     confusion_figure,
     context_history,
     missed_figure,
@@ -18,6 +18,7 @@ from ml_model import (
     ranked_categories,
     ranked_rules,
     score_figure,
+    score_limits,
 )
 from model import COLORS, SEVERITY_LABELS, empty_figure, selected_dates
 from taipy.gui import (
@@ -28,12 +29,11 @@ from taipy.gui import (
     resume_control,
 )
 
-ML_FIELDS = ("severities", "categories", "rules", "scores")
+ML_FIELDS = ("severities", "categories", "rules")
 ML_LABELS = {
     "severities": "Критичность",
     "categories": "Категория",
     "rules": "Правило",
-    "scores": "Оценка ML, %",
 }
 ML_CHARTS = ("matrix", "scores", "outcomes", "missed")
 ML_DIMENSIONS = [("categories", "Категории"), ("rules", "Правила")]
@@ -50,6 +50,10 @@ ml_outcomes_legend_columns = "0px auto auto"
 ml_missed_dimension = "rules"
 ml_queue_view = "all"
 ml_search = ""
+ml_score_range = [0, 100]
+ml_threshold = 100 * MODEL_THRESHOLD
+ml_score_range_label = "Оценка ML: 0–100%"
+ml_threshold_label = "Порог ML: 18%"
 ml_queue_selection = []
 ml_queue = pd.DataFrame(
     {
@@ -101,15 +105,19 @@ def ml_selections(state):
     return {field: list(getattr(state, "ml_" + field)) for field in ML_FIELDS}
 
 
-def filter_options(data, selections, dates):
+def filter_options(data, selections, dates, score_range, threshold):
     result = {}
     for field in ML_FIELDS:
         if field == "severities":
             options = list(SEVERITY_LABELS.items())
-        elif field == "scores":
-            options = [(label, label) for label in SCORE_LABELS]
         else:
-            context = data.select(selections, dates, exclude=(field,))
+            context = data.select(
+                selections,
+                dates,
+                exclude=(field,),
+                score_range=score_range,
+                threshold=threshold,
+            )
             rank = ranked_categories if field == "categories" else ranked_rules
             ranked = rank(context)
             all_values = rank(data.cards)
@@ -131,7 +139,7 @@ def filter_options(data, selections, dates):
     return result
 
 
-def grouped_chart_values(data, selections, dates, dimensions):
+def grouped_chart_values(data, selections, dates, dimensions, score_range, threshold):
     values = {}
     for name, dimension in dimensions.items():
         figure = {"outcomes": alert_outcome_figure, "missed": missed_figure}[name]
@@ -140,6 +148,8 @@ def grouped_chart_values(data, selections, dates, dimensions):
                 selections,
                 dates,
                 exclude=(dimension,),
+                score_range=score_range,
+                threshold=threshold,
             ),
             dimension,
             selections[dimension],
@@ -153,13 +163,17 @@ def grouped_chart_values(data, selections, dates, dimensions):
     return values
 
 
-def ml_view_values(selections, dates, view, query, dimensions):
+def ml_view_values(selections, dates, view, query, dimensions, score_range, threshold):
     data = load_dashboard("response")
-    selected = data.select(selections, dates)
+    selected = data.select(
+        selections, dates, score_range=score_range, threshold=threshold
+    )
     alerts = selected.loc[selected.predicted.eq(1)]
     reviewed = alerts.loc[alerts.actual.isin([0, 1])]
     return {
         "ml_ready": True,
+        "ml_threshold_label": f"Порог ML: {percentage(threshold, None)}%",
+        "ml_score_range_label": f"Оценка ML: {percentage(score_range[0] / 100, None)}–{percentage(score_range[1] / 100, None)}%",
         "ml_snapshot": f"{data.snapshot:%d.%m.%Y, %H:%M} MSK",
         "ml_range_label": f"Дата оценки ML: {pd.Timestamp(dates[0]):%d.%m.%Y} — {pd.Timestamp(dates[1]):%d.%m.%Y}",
         "ml_cards_count": number(len(selected)),
@@ -172,11 +186,12 @@ def ml_view_values(selections, dates, view, query, dimensions):
         "ml_queue": queue_table(selected, view, query),
         "ml_queue_selection": [],
         "ml_matrix_figure": confusion_figure(selected),
-        "ml_scores_figure": score_figure(
-            data.select(selections, dates, exclude=("scores",)), selections["scores"]
+        "ml_scores_figure": score_figure(selected, score_range, threshold),
+        "ml_scores_selection": [],
+        **grouped_chart_values(
+            data, selections, dates, dimensions, score_range, threshold
         ),
-        **grouped_chart_values(data, selections, dates, dimensions),
-        **filter_options(data, selections, dates),
+        **filter_options(data, selections, dates, score_range, threshold),
         **{
             "ml_severity_" + level + "_class": "severity-button m0 p0 severity-"
             + level.lower()
@@ -218,7 +233,12 @@ def refresh_ml(state, queue_only=False):
             state,
             {
                 "ml_queue": queue_table(
-                    data.select(selections, state.ml_filter_dates),
+                    data.select(
+                        selections,
+                        state.ml_filter_dates,
+                        score_range=state.ml_score_range,
+                        threshold=state.ml_threshold / 100,
+                    ),
                     state.ml_queue_view,
                     state.ml_search,
                 ),
@@ -241,6 +261,8 @@ def refresh_ml(state, queue_only=False):
                     "outcomes": state.ml_outcomes_dimension,
                     "missed": state.ml_missed_dimension,
                 },
+                list(state.ml_score_range),
+                state.ml_threshold / 100,
             ),
             finish_ml_refresh,
             (state.ml_refresh_version,),
@@ -270,8 +292,24 @@ def on_ml_dimension(state, name, value):
             ml_selections(state),
             state.ml_filter_dates,
             {chart: value},
+            list(state.ml_score_range),
+            state.ml_threshold / 100,
         ),
     )
+
+
+def on_ml_score_change(state, name, value):
+    if not state.ml_ready or not state.ml_active or state.ml_applying:
+        return
+    if name == "ml_score_range":
+        score_limits(value)
+    elif not 0 <= value <= 100:
+        raise ValueError("The decision threshold must be within [0, 100].")
+    refresh_ml(state)
+
+
+def clear_ml_score_range(state):
+    set_ml_filters(state, {"ml_score_range": [0, 100]})
 
 
 def set_ml_filters(state, values):
@@ -306,6 +344,8 @@ def reset_ml_filters(state):
             "ml_filter_dates": dates,
             "ml_queue_view": "all",
             "ml_search": "",
+            "ml_score_range": [0, 100],
+            "ml_threshold": 100 * MODEL_THRESHOLD,
         },
     )
 
@@ -336,6 +376,12 @@ def on_ml_chart(state, variable, value):
         if points:
             assign_values(state, {"ml_queue_view": points[-1]["outcome"]})
             refresh_ml(state, queue_only=True)
+        return
+    if name == "scores":
+        interval = list(points[-1]["interval"]) if points else [0, 100]
+        if interval == list(state.ml_score_range):
+            interval = [0, 100]
+        set_ml_filters(state, {"ml_score_range": interval})
         return
     field = figure.layout.meta["field"] if figure.layout.meta else None
     if points:
@@ -378,8 +424,13 @@ def open_ml_details(state, incident_id):
     if match.empty:
         notify(state, "error", "Инцидент не найден в выгрузке")
         return
-    row = match.iloc[0]
-    selected = data.select(ml_selections(state), state.ml_filter_dates)
+    row = classify(match, state.ml_threshold / 100).iloc[0]
+    selected = data.select(
+        ml_selections(state),
+        state.ml_filter_dates,
+        score_range=state.ml_score_range,
+        threshold=state.ml_threshold / 100,
+    )
     context = []
     for item in context_history(selected, row):
         rate = (
@@ -450,6 +501,8 @@ def initialize(state, params):
                     "ml_filter_dates": dates,
                     "ml_queue_view": "all",
                     "ml_search": "",
+                    "ml_score_range": [0, 100],
+                    "ml_threshold": 100 * MODEL_THRESHOLD,
                     "ml_detail_open": False,
                     **{"ml_" + field: [] for field in ML_FIELDS},
                     "ml_outcomes_dimension": "categories",
@@ -460,6 +513,8 @@ def initialize(state, params):
                         "all",
                         "",
                         {"outcomes": "categories", "missed": "rules"},
+                        [0, 100],
+                        MODEL_THRESHOLD,
                     ),
                 },
             )
@@ -552,6 +607,16 @@ with tgb.Page() as page:
                 width="16px",
                 class_name="m0 p0 color-primary",
             )
+            with tgb.part(
+                render="{ml_score_range != [0, 100]}", class_name="selection-chip"
+            ):
+                tgb.text("{ml_score_range_label}")
+                tgb.button(
+                    "×",
+                    on_action=clear_ml_score_range,
+                    width="16px",
+                    class_name="m0 p0 color-primary",
+                )
             for field in ML_FIELDS:
                 with tgb.part(
                     render="{bool(ml_" + field + ")}", class_name="selection-chip"
@@ -590,8 +655,8 @@ with tgb.Page() as page:
                 tgb.text("Инциденты SOC и ML", class_name="brand-title h5 m0")
                 tgb.text("{ml_snapshot}", class_name="color-primary")
             with tgb.layout(
-                columns="190px 1fr 280px 74px",
-                gap="14px",
+                columns="190px 1fr 210px 260px 74px",
+                gap="10px",
                 class_name="align-columns-center",
             ):
                 for field, label in [
@@ -611,6 +676,38 @@ with tgb.Page() as page:
                         width="100%",
                         class_name="m0",
                     )
+                with tgb.part(class_name="ml-score-control"):
+                    tgb.text("Оценка ML, %", class_name="color-primary")
+                    with tgb.layout(
+                        columns="14px 1fr 24px",
+                        gap="7px",
+                        class_name="ml-score-axis align-columns-center",
+                    ):
+                        tgb.text("0")
+                        with tgb.part(class_name="ml-score-track"):
+                            tgb.slider(
+                                "{ml_score_range}",
+                                min=0,
+                                max=100,
+                                step=0.1,
+                                continuous=False,
+                                on_change=on_ml_score_change,
+                                width="100%",
+                                id="ml-score-range",
+                                class_name="ml-score-range m0",
+                            )
+                            tgb.slider(
+                                "{ml_threshold}",
+                                min=0,
+                                max=100,
+                                step=0.1,
+                                continuous=False,
+                                on_change=on_ml_score_change,
+                                width="100%",
+                                id="ml-score-threshold",
+                                class_name="ml-score-threshold m0",
+                            )
+                        tgb.text("100")
                 with tgb.part():
                     tgb.text("Дата оценки ML", class_name="color-primary")
                     tgb.date_range(
@@ -619,7 +716,7 @@ with tgb.Page() as page:
                         label_start="",
                         label_end="",
                         on_change=on_ml_dates,
-                        width="280px",
+                        width="260px",
                         class_name="m0",
                     )
                 tgb.button(
@@ -677,13 +774,7 @@ with tgb.Page() as page:
                         "Прогноз ML и вердикт аналитика",
                         class_name="panel-title text-weight700",
                     )
-                    with tgb.part(class_name="color-primary text-right"):
-                        tgb.text(
-                            f"Порог из выгрузки: {percentage(MODEL_THRESHOLD, 0)}%"
-                        )
-                        tgb.text(
-                            f"Оценка ≥{percentage(MODEL_THRESHOLD, 0)}% — прогноз «инцидент»"
-                        )
+                    tgb.text("{ml_threshold_label}", class_name="color-primary")
                 ml_chart("matrix")
         with tgb.layout(
             columns="1.12 1.08 .98", gap="24px", class_name="align-columns-stretch"
