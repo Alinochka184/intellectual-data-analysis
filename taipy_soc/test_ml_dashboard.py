@@ -75,6 +75,13 @@ class ModelPageTests(unittest.TestCase):
         refresh.assert_called_once_with(state, queue_only=True)
 
 
+    def test_matrix_hover_names_each_queue_outcome(self):
+        figure = confusion_figure(self.data.select(self.selections, self.dates))
+        labels = dict(page.QUEUE_VIEWS)
+        for trace in figure.data:
+            for point, hover in zip(trace.customdata, trace.hovertemplate):
+                self.assertTrue(hover.startswith(labels[point["outcome"]] + "<br>"))
+
     def test_category_chart_toggles_global_selection(self):
         cards = self.data.select(self.selections, self.dates)
         figure = alert_outcome_figure(cards, "categories")

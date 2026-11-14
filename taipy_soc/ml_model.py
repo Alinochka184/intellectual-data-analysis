@@ -422,6 +422,7 @@ def confusion_figure(cards):
     figure = base_figure(left=130, bottom=4)
     figure.update_layout(margin_t=28)
     light, dark = np.array([244, 246, 248]), np.array([62, 73, 87])
+    outcome_labels = dict(QUEUE_VIEWS)
     for column, outcomes in enumerate([("TP", "FP"), ("FN", "TN")]):
         colors, payloads, hover = [], [], []
         for row, outcome in enumerate(outcomes):
@@ -441,7 +442,7 @@ def confusion_figure(cards):
                 font=dict(size=20, color="white" if fraction >= 0.6 else INK),
             )
             hover.append(
-                f"{number(counts[outcome])}<br>Доля в строке: {share}<extra></extra>"
+                f"{outcome_labels[outcome]}<br>{number(counts[outcome])}<br>Доля в строке: {share}<extra></extra>"
             )
         figure.add_trace(
             go.Bar(
