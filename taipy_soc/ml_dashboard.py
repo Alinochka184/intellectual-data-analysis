@@ -8,14 +8,15 @@ from ml_model import (
     QUEUE_VIEWS,
     SCORE_HIGHLIGHT,
     SCORE_LABELS,
-    category_figure,
+    alert_outcome_figure,
     confusion_figure,
     context_history,
-    false_alarm_figure,
+    missed_figure,
     number,
     percentage,
     queue_table,
     ranked_categories,
+    ranked_rules,
     score_figure,
 )
 from model import COLORS, SEVERITY_LABELS, empty_figure, selected_dates
@@ -27,13 +28,15 @@ from taipy.gui import (
     resume_control,
 )
 
-ML_FIELDS = ("severities", "categories", "scores")
+ML_FIELDS = ("severities", "categories", "rules", "scores")
 ML_LABELS = {
     "severities": "Критичность",
     "categories": "Категория",
+    "rules": "Правило",
     "scores": "Оценка ML, %",
 }
-ML_CHARTS = ("matrix", "scores", "false", "categories")
+ML_CHARTS = ("matrix", "scores", "outcomes", "missed")
+ML_DIMENSIONS = [("categories", "Категории"), ("rules", "Правила")]
 ml_ready = False
 ml_active = False
 ml_applying = False
@@ -42,6 +45,9 @@ ml_queue_partial = None
 ml_date_range = [None, None]
 ml_filter_dates = [None, None]
 ml_range_label = ml_snapshot = ""
+ml_outcomes_dimension = "categories"
+ml_outcomes_legend_columns = "0px auto auto"
+ml_missed_dimension = "rules"
 ml_queue_view = "all"
 ml_search = ""
 ml_queue_selection = []
@@ -104,8 +110,9 @@ def filter_options(data, selections, dates):
             options = [(label, label) for label in SCORE_LABELS]
         else:
             context = data.select(selections, dates, exclude=(field,))
-            ranked = ranked_categories(context)
-            all_values = ranked_categories(data.cards)
+            rank = ranked_categories if field == "categories" else ranked_rules
+            ranked = rank(context)
+            all_values = rank(data.cards)
             options = [
                 (value, value) for value in dict.fromkeys([*ranked, *all_values])
             ]
@@ -124,7 +131,29 @@ def filter_options(data, selections, dates):
     return result
 
 
-def ml_view_values(selections, dates, view, query):
+def grouped_chart_values(data, selections, dates, dimensions):
+    values = {}
+    for name, dimension in dimensions.items():
+        figure = {"outcomes": alert_outcome_figure, "missed": missed_figure}[name]
+        chart = figure(
+            data.select(
+                selections,
+                dates,
+                exclude=(dimension,),
+            ),
+            dimension,
+            selections[dimension],
+        )
+        values["ml_" + name + "_figure"] = chart
+        values["ml_" + name + "_selection"] = []
+        if name == "outcomes":
+            values["ml_outcomes_legend_columns"] = (
+                f"{chart.layout.margin.l - 12}px auto auto"
+            )
+    return values
+
+
+def ml_view_values(selections, dates, view, query, dimensions):
     data = load_dashboard("response")
     selected = data.select(selections, dates)
     alerts = selected.loc[selected.predicted.eq(1)]
@@ -146,14 +175,7 @@ def ml_view_values(selections, dates, view, query):
         "ml_scores_figure": score_figure(
             data.select(selections, dates, exclude=("scores",)), selections["scores"]
         ),
-        "ml_false_figure": false_alarm_figure(
-            data.select(selections, dates, exclude=("categories",)),
-            selections["categories"],
-        ),
-        "ml_categories_figure": category_figure(
-            data.select(selections, dates, exclude=("categories",)),
-            selections["categories"],
-        ),
+        **grouped_chart_values(data, selections, dates, dimensions),
         **filter_options(data, selections, dates),
         **{
             "ml_severity_" + level + "_class": "severity-button m0 p0 severity-"
@@ -215,6 +237,10 @@ def refresh_ml(state, queue_only=False):
                 list(state.ml_filter_dates),
                 state.ml_queue_view,
                 state.ml_search,
+                {
+                    "outcomes": state.ml_outcomes_dimension,
+                    "missed": state.ml_missed_dimension,
+                },
             ),
             finish_ml_refresh,
             (state.ml_refresh_version,),
@@ -231,6 +257,21 @@ def on_ml_change(state, name, value):
         refresh_ml(state, queue_only=True)
     elif name in {"ml_" + field for field in ML_FIELDS}:
         refresh_ml(state)
+
+
+def on_ml_dimension(state, name, value):
+    if not state.ml_ready or not state.ml_active or state.ml_applying:
+        return
+    chart = name.removeprefix("ml_").removesuffix("_dimension")
+    assign_values(
+        state,
+        grouped_chart_values(
+            load_dashboard("response"),
+            ml_selections(state),
+            state.ml_filter_dates,
+            {chart: value},
+        ),
+    )
 
 
 def set_ml_filters(state, values):
@@ -411,7 +452,15 @@ def initialize(state, params):
                     "ml_search": "",
                     "ml_detail_open": False,
                     **{"ml_" + field: [] for field in ML_FIELDS},
-                    **ml_view_values(selections, dates, "all", ""),
+                    "ml_outcomes_dimension": "categories",
+                    "ml_missed_dimension": "rules",
+                    **ml_view_values(
+                        selections,
+                        dates,
+                        "all",
+                        "",
+                        {"outcomes": "categories", "missed": "rules"},
+                    ),
                 },
             )
         finally:
@@ -641,22 +690,36 @@ with tgb.Page() as page:
         ):
             for name, title in [
                 ("scores", "Оценки ML и критичность"),
-                ("false", "Ложные тревоги ML по категориям"),
-                ("categories", "Тревоги ML по категориям"),
+                ("outcomes", "Подтверждённые и ложные тревоги"),
+                ("missed", "Пропуски ML"),
             ]:
                 with tgb.part(class_name="panel"):
                     with tgb.layout(
-                        columns="1",
-                        gap="0",
+                        columns="1" if name == "scores" else "1fr auto",
+                        gap="10px",
                         class_name="panel-header align-columns-center",
                     ):
                         tgb.text(title, class_name="panel-title text-weight700")
+                        if name != "scores":
+                            tgb.toggle(
+                                "{ml_" + name + "_dimension}",
+                                lov=ML_DIMENSIONS,
+                                value_by_id=True,
+                                on_change=on_ml_dimension,
+                                class_name="period-toggle m0",
+                                id="ml-" + name + "-dimension",
+                            )
                     ml_chart(name)
         with tgb.layout(
-            columns="1fr auto", gap="24px", class_name="align-columns-center"
+            columns="1.12 1.08 .98", gap="24px", class_name="align-columns-center"
         ):
             with tgb.part():
                 pass
+            with tgb.layout(columns="{ml_outcomes_legend_columns}", gap="12px"):
+                with tgb.part():
+                    pass
+                tgb.text("Подтверждённые", class_name="ml-true-key")
+                tgb.text("Ложные", class_name="ml-false-key")
             with tgb.layout(
                 columns="auto auto auto auto auto",
                 gap="10px",

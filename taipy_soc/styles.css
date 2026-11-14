@@ -27,9 +27,11 @@
 .period-toggle { min-height: 0; }
 .period-toggle .MuiButtonBase-root { border: 0; background: transparent; padding: 4px 6px; }
 .period-toggle .Mui-selected { font-weight: 700; text-decoration: underline; text-underline-offset: 5px; }
-.current-key::before, .baseline-key::before, .severity-button::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 5px; background: var(--severity-color); }
+.current-key::before, .baseline-key::before, .ml-true-key::before, .ml-false-key::before, .severity-button::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 5px; background: var(--severity-color); }
 .current-key { --severity-color: #454545; }
 .baseline-key { --severity-color: #aaa6a2; }
+.ml-true-key { --severity-color: #868d94; }
+.ml-false-key { --severity-color: #d5d9dd; }
 .severity-critical { --severity-color: #c71e42; }
 .severity-high { --severity-color: #cc98a6; }
 .severity-medium { --severity-color: #657589; }

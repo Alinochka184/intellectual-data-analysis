@@ -6,7 +6,11 @@ from unittest.mock import Mock, patch
 
 import ml_dashboard as page
 import test_datasets
-from ml_model import category_figure, confusion_figure
+from ml_model import (
+    alert_outcome_figure,
+    confusion_figure,
+    missed_figure,
+)
 
 
 class FakeState(SimpleNamespace):
@@ -25,13 +29,26 @@ class ModelPageTests(unittest.TestCase):
         self.data = self.export.data
         self.selections = self.export.selections
         self.dates = self.export.dates
+        self.dimensions = {"outcomes": "categories", "missed": "rules"}
         self.loader = patch.object(page, "load_dashboard", return_value=self.data)
         self.loader.start()
         self.addCleanup(self.loader.stop)
 
     def test_queue_view_and_search_do_not_filter_quality_metrics(self):
-        baseline = page.ml_view_values(self.selections, self.dates, "incident", "")
-        filtered = page.ml_view_values(self.selections, self.dates, "FN", "103")
+        baseline = page.ml_view_values(
+            self.selections,
+            self.dates,
+            "incident",
+            "",
+            self.dimensions,
+        )
+        filtered = page.ml_view_values(
+            self.selections,
+            self.dates,
+            "FN",
+            "103",
+            self.dimensions,
+        )
         for key in [
             "ml_cards_count",
             "ml_alerts_count",
@@ -57,24 +74,76 @@ class ModelPageTests(unittest.TestCase):
         self.assertIs(state.ml_matrix_figure, figure)
         refresh.assert_called_once_with(state, queue_only=True)
 
+
     def test_category_chart_toggles_global_selection(self):
         cards = self.data.select(self.selections, self.dates)
-        figure = category_figure(cards)
+        figure = alert_outcome_figure(cards, "categories")
         state = FakeState(
             ml_ready=True,
             ml_applying=False,
-            ml_categories_figure=figure,
+            ml_outcomes_figure=figure,
             ml_categories=[],
         )
         selection = [[] for _ in figure.data]
         selection[0] = [0]
         category = figure.data[0].customdata[0]["value"]
         with patch.object(page, "refresh_ml") as refresh:
-            page.on_ml_chart(state, "ml_categories_selection", selection)
+            page.on_ml_chart(state, "ml_outcomes_selection", selection)
             self.assertEqual(state.ml_categories, [category])
-            page.on_ml_chart(state, "ml_categories_selection", selection)
+            page.on_ml_chart(state, "ml_outcomes_selection", selection)
         self.assertEqual(state.ml_categories, [])
         self.assertEqual(refresh.call_count, 2)
+
+    def test_outcome_bars_count_only_reviewed_model_alerts(self):
+        cards = self.data.select(self.selections, self.dates)
+        for dimension in ["categories", "rules"]:
+            figure = alert_outcome_figure(cards, dimension)
+            self.assertEqual(
+                {
+                    trace.name: sum(point["count"] for point in trace.customdata)
+                    for trace in figure.data
+                },
+                {"Подтверждённые": 1, "Ложные": 1},
+            )
+            for trace in figure.data:
+                self.assertEqual(trace.textposition, "inside")
+                self.assertEqual(list(trace.text), ["1"])
+                self.assertTrue(
+                    all(point["field"] == dimension for point in trace.customdata)
+                )
+
+    def test_dimension_switch_updates_only_its_chart(self):
+        state = FakeState(
+            ml_ready=True,
+            ml_active=True,
+            ml_applying=False,
+            ml_filter_dates=self.dates,
+            ml_missed_dimension="rules",
+            ml_queue="unchanged",
+            **{"ml_" + field: values for field, values in self.selections.items()},
+        )
+        page.on_ml_dimension(state, "ml_outcomes_dimension", "rules")
+        self.assertEqual(state.ml_outcomes_figure.layout.meta["field"], "rules")
+        self.assertEqual(state.ml_outcomes_figure.data[0].name, "Подтверждённые")
+        self.assertEqual(state.ml_missed_dimension, "rules")
+        self.assertEqual(state.ml_queue, "unchanged")
+
+    def test_rule_chart_click_filters_the_source_rule(self):
+        cards = self.data.select(self.selections, self.dates)
+        figure = missed_figure(cards, "rules")
+        state = FakeState(
+            ml_ready=True,
+            ml_applying=False,
+            ml_missed_figure=figure,
+            ml_rules=[],
+        )
+        selection = [[] for _ in figure.data]
+        selection[0] = [0]
+        with patch.object(page, "refresh_ml") as refresh:
+            page.on_ml_chart(state, "ml_missed_selection", selection)
+        self.assertEqual(state.ml_rules, ["Не указано"])
+        refresh.assert_called_once_with(state)
+
 
     def test_native_queue_button_uses_the_source_row_index(self):
         state = SimpleNamespace(
@@ -112,7 +181,13 @@ class ModelPageTests(unittest.TestCase):
         )
 
     def test_queue_displays_the_recorded_decision_below_the_red_score_threshold(self):
-        values = page.ml_view_values(self.selections, self.dates, "all", "")
+        values = page.ml_view_values(
+            self.selections,
+            self.dates,
+            "all",
+            "",
+            self.dimensions,
+        )
         rows = values["ml_queue"].set_index("id")
         self.assertEqual(rows.loc[108, "predicted"], 1)
         self.assertEqual(rows.loc[103, "predicted"], 0)

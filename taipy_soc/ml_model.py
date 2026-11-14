@@ -2,6 +2,7 @@
 
 import html
 import json
+import textwrap
 from dataclasses import dataclass
 
 import numpy as np
@@ -19,7 +20,6 @@ from model import (
     empty_figure,
     interactive_figure,
     label_margin,
-    minimum_bar_lengths,
     row_layout,
     selected_dates,
     stacked_figure,
@@ -99,6 +99,9 @@ class ModelData:
         for field, column in fields.items():
             if field not in exclude and selections[field]:
                 selected = selected.loc[selected[column].isin(selections[field])]
+        if "rules" not in exclude and selections["rules"]:
+            rules = set(selections["rules"])
+            selected = selected.loc[selected.rules.map(rules.intersection).astype(bool)]
         return selected
 
 
@@ -280,77 +283,131 @@ def score_figure(cards, chosen=()):
     return figure
 
 
-def category_figure(cards, chosen=()):
-    alerts = cards.loc[cards.predicted.eq(1)]
-    if alerts.empty:
+def grouped_counts(cards, dimension, column, chosen=()):
+    group = {"categories": "category", "rules": "rules"}[dimension]
+    rows = cards.explode("rules") if dimension == "rules" else cards
+    counts = pd.crosstab(rows[group], rows[column])
+    ranking = (
+        counts.sum(axis=1)
+        .rename("total")
+        .reset_index()
+        .sort_values(["total", group], ascending=[False, True])[group]
+    )
+    ordered = list(dict.fromkeys([*chosen, *ranking]))
+    if dimension == "rules":
+        ordered = ordered[:5]
+    return counts.reindex(ordered, fill_value=0)
+
+
+def grouped_labels(values, dimension):
+    if dimension == "categories":
+        return [axis_label(value, 27) for value in values]
+    return [
+        "<br>".join(
+            html.escape(line)
+            for line in textwrap.wrap(
+                value.replace("_", " "), 27, max_lines=2, placeholder="…"
+            )
+        )
+        for value in values
+    ]
+
+
+def grouped_hover(figure, dimension):
+    if dimension == "rules":
+        for trace in figure.data:
+            trace.hovertemplate = [
+                html.escape(point["value"]) + "<br>" + template
+                for point, template in zip(trace.customdata, trace.hovertemplate)
+            ]
+    return figure
+
+
+def alert_outcome_figure(cards, dimension, chosen=()):
+    reviewed = cards.loc[cards.outcome.isin(["TP", "FP"])]
+    if reviewed.empty:
         return empty_figure()
-    counts = pd.crosstab(alerts.category, alerts.severity)
-    counts = counts.loc[counts.sum(axis=1).sort_values(ascending=False).index]
+    counts = grouped_counts(reviewed, dimension, "outcome", chosen).reindex(
+        columns=["TP", "FP"], fill_value=0
+    )
+    if not counts.to_numpy().sum():
+        return empty_figure()
+    labels = grouped_labels(counts.index, dimension)
+    positions, extent = row_layout(labels)
+    figure = base_figure(left=label_margin(labels) + 16, bottom=5)
+    figure.update_layout(
+        barmode="stack",
+        margin_r=4,
+        meta={"field": dimension},
+        uniformtext=dict(minsize=FONT_SIZE, mode="hide"),
+    )
+    for outcome, label, color in [
+        ("TP", "Подтверждённые", "#868D94"),
+        ("FP", "Ложные", "#D5D9DD"),
+    ]:
+        positive = counts[outcome].gt(0)
+        if not positive.any():
+            continue
+        categories = counts.index[positive]
+        values = counts.loc[positive, outcome]
+        figure.add_trace(
+            go.Bar(
+                x=values.tolist(),
+                y=positions[positive].tolist(),
+                orientation="h",
+                width=1.6,
+                name=label,
+                marker=dict(
+                    color=color,
+                    line=dict(color="white", width=1),
+                    opacity=[
+                        1 if not chosen or value in chosen else 0.25
+                        for value in categories
+                    ],
+                ),
+                text=[number(value) for value in values],
+                textposition="inside",
+                insidetextanchor="middle",
+                textangle=0,
+                constraintext="inside",
+                textfont=dict(size=FONT_SIZE, color=INK),
+                customdata=[
+                    {"field": dimension, "value": value} for value in categories
+                ],
+            )
+        )
+    figure.update_yaxes(tickvals=positions.tolist(), ticktext=labels, range=[extent, 0])
+    figure.update_xaxes(visible=False)
+    figure = left_aligned_labels(interactive_figure(figure))
+    totals = {}
+    for trace in figure.data:
+        for position, value in zip(trace.y, trace.x):
+            totals[position] = totals.get(position, 0) + value
+    figure.update_xaxes(range=[0, max(totals.values()) * 1.04])
+    return grouped_hover(figure, dimension)
+
+
+def ranked_rules(cards):
+    counts = (
+        cards.explode("rules").groupby("rules").size().rename("total").reset_index()
+    )
+    return counts.sort_values(
+        ["total", "rules"], ascending=[False, True]
+    ).rules.tolist()
+
+
+def missed_figure(cards, dimension, chosen=()):
+    missed = cards.loc[cards.outcome.eq("FN")]
+    if missed.empty:
+        return empty_figure()
+    counts = grouped_counts(missed, dimension, "severity", chosen)
     figure = stacked_figure(
-        counts, [axis_label(value, 27) for value in counts.index], "categories", chosen
+        counts, grouped_labels(counts.index, dimension), dimension, chosen
     )
     figure.update_layout(margin_l=figure.layout.margin.l + 16)
     for trace in figure.data:
         trace.width = 0.95
-    return left_aligned_labels(figure)
-
-
-def false_alarm_figure(cards, chosen=()):
-    reviewed = cards.loc[cards.predicted.eq(1) & cards.actual.isin([0, 1])]
-    if reviewed.empty:
-        return empty_figure()
-    counts = (
-        reviewed.groupby("category")
-        .agg(
-            total=("id", "size"),
-            false=("actual", lambda values: int(values.eq(0).sum())),
-        )
-        .sort_values("false", ascending=False)
-    )
-    labels = [axis_label(value, 27) for value in counts.index]
-    positions, extent = row_layout(labels)
-    figure = base_figure(left=label_margin(labels) + 16, bottom=5)
-    figure.update_layout(margin_r=112, meta={"field": "categories"})
-    fractions = counts.false / counts.total * 100
-    hover = [
-        f"{html.escape(label)}<br>Ложные тревоги: {int(row.false)}<br>Проверенные тревоги ML: {int(row.total)}<br>Доля: {percentage(row.false / row.total)}%<extra></extra>"
-        for label, row in counts.iterrows()
-    ]
-    figure.add_trace(
-        go.Bar(
-            x=fractions.tolist(),
-            y=positions.tolist(),
-            orientation="h",
-            width=0.95,
-            marker=dict(
-                color="#8A8581",
-                opacity=[
-                    1 if not chosen or value in chosen else 0.25
-                    for value in counts.index
-                ],
-            ),
-            customdata=[
-                {"field": "categories", "value": value} for value in counts.index
-            ],
-            hovertemplate=hover,
-            selected=dict(marker=dict(opacity=1)),
-            unselected=dict(marker=dict(opacity=1)),
-        )
-    )
-    for position, (_, row) in zip(positions, counts.iterrows()):
-        figure.add_annotation(
-            x=1,
-            xref="paper",
-            xanchor="left",
-            xshift=5,
-            y=position,
-            text=f"{percentage(row.false / row.total)}%  {int(row.false)} / {int(row.total)}",
-            showarrow=False,
-            font=dict(size=FONT_SIZE),
-        )
-    figure.update_xaxes(range=[0, 100], visible=False)
-    figure.update_yaxes(tickvals=positions.tolist(), ticktext=labels, range=[extent, 0])
-    return left_aligned_labels(minimum_bar_lengths(figure))
+    return grouped_hover(left_aligned_labels(figure), dimension)
 
 
 def confusion_counts(cards):

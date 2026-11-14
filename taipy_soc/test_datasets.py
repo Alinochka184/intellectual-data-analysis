@@ -88,7 +88,7 @@ class CorrectedExportTests(unittest.TestCase):
         self.predictions.to_parquet(self.predictions_path)
         self.data = load_ml_data(self.cards_path, self.predictions_path)
         self.selections = {
-            field: [] for field in ["severities", "categories", "scores"]
+            field: [] for field in ["severities", "categories", "rules", "scores"]
         }
         self.dates = ["2025-10-31", "2025-11-29"]
 
@@ -125,6 +125,10 @@ class CorrectedExportTests(unittest.TestCase):
         }
         self.assertEqual(
             self.data.select(selections, self.dates).id.tolist(), [101, 102]
+        )
+        selections = {**self.selections, "rules": ["R1", "R4"]}
+        self.assertEqual(
+            self.data.select(selections, self.dates).id.tolist(), [101, 102, 105, 108]
         )
         selections = {**self.selections, "scores": ["0–18", "30–50"]}
         self.assertEqual(
