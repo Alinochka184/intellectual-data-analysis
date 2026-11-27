@@ -7,7 +7,14 @@ from pathlib import Path
 import ml_dashboard
 import pandas as pd
 import taipy.gui.builder as tgb
-from appearance import STYLEKIT, THEME
+from appearance import (
+    STYLEKIT,
+    THEME,
+    dashboard_header,
+    dashboard_navigation,
+    queue_control,
+    selection_chip,
+)
 from datasets import load_dashboard
 from flask import Flask, redirect, request, send_from_directory
 from model import (
@@ -494,7 +501,7 @@ def chart(name):
 
 
 with tgb.Page() as queue_content:
-    tgb.table(
+    queue_control(
         "{queue_data}",
         selected="{queue_selection}",
         columns={
@@ -504,13 +511,6 @@ with tgb.Page() as queue_content:
             "age_days": {"index": 3, "title": "Суток", "format": "%s"},
             "created": {"index": 4, "title": "Создан"},
         },
-        auto_loading=True,
-        size="medium",
-        editable=False,
-        on_edit=False,
-        on_add=False,
-        on_delete=False,
-        height="100%",
         date_format="dd.MM.yyyy HH:mm",
         width__incident="72px",
         width__priority="84px",
@@ -521,7 +521,6 @@ with tgb.Page() as queue_content:
         format_fn__age_days=age_text,
         cell_class_name__age_days=age_style,
         on_action=on_queue_action,
-        class_name="queue-control rows-similar m0",
     )
 
 
@@ -532,8 +531,8 @@ with tgb.Page() as page:
             with tgb.part(render="{no_selections}"):
                 tgb.text("Все инциденты")
             for field in FILTER_FIELDS:
-                with tgb.part(
-                    render="{bool(" + field + ")}", class_name="selection-chip"
+                with selection_chip(
+                    "{bool(" + field + ")}", clear_selection, "clear-" + field
                 ):
                     tgb.selector(
                         "{" + field + "}",
@@ -548,80 +547,60 @@ with tgb.Page() as page:
                         class_name="selection-editor m0",
                         id="selected-" + field,
                     )
-                    tgb.button(
-                        "×",
-                        on_action=clear_selection,
-                        id="clear-" + field,
-                        width="16px",
-                        class_name="m0 p0 color-primary",
-                    )
-            tgb.button(
-                "Новый дашборд",
-                on_action=switch_dashboard,
-                id="response",
-                class_name="dashboard-link m0 p0 color-primary",
+            dashboard_navigation(
+                ("Новый дашборд", switch_dashboard, "response"),
             )
-        with tgb.layout(
-            columns="208px 1fr",
-            gap="26px",
-            class_name="page-header align-columns-center",
+        with dashboard_header(
+            "Инциденты SOC", "135px 190px 1fr 280px 74px", caption="{snapshot_label}"
         ):
-            with tgb.part(class_name="brand"):
-                tgb.text("Инциденты SOC", class_name="brand-title h5 m0")
-                tgb.text("{snapshot_label}", class_name="color-primary")
-            with tgb.layout(
-                columns="135px 190px 1fr 280px 74px",
-                gap="14px",
-                class_name="align-columns-center",
-            ):
-                tgb.selector(
-                    "{statuses}",
-                    lov="{status_options}",
-                    label="Статус",
-                    multiple=True,
-                    dropdown=True,
-                    value_by_id=True,
-                    selection_message="{status_summary}",
-                    width="100%",
-                    class_name="m0",
-                )
-                tgb.selector(
-                    "{severities}",
-                    lov="{severity_options}",
-                    label="Критичность",
-                    multiple=True,
-                    dropdown=True,
-                    value_by_id=True,
-                    selection_message="{severity_summary}",
-                    width="100%",
-                    class_name="m0",
-                )
-                tgb.selector(
-                    "{incident_types}",
-                    lov="{type_options}",
-                    label="Тип инцидента",
-                    multiple=True,
-                    dropdown=True,
-                    value_by_id=True,
-                    selection_message="{type_summary}",
-                    width="100%",
-                    class_name="m0",
-                )
-                tgb.date_range(
-                    "{date_range}",
-                    format="dd.MM.yyyy",
-                    label_start="",
-                    label_end="",
-                    on_change=on_date_range_change,
-                    width="280px",
-                    class_name="m0",
-                )
-                tgb.button(
-                    "Сбросить",
-                    on_action=reset_filters,
-                    width="74px",
-                    class_name="m0 p0",
-                )
+            tgb.selector(
+                "{statuses}",
+                lov="{status_options}",
+                label="Статус",
+                multiple=True,
+                dropdown=True,
+                value_by_id=True,
+                selection_message="{status_summary}",
+                width="100%",
+                class_name="m0",
+            )
+            tgb.selector(
+                "{severities}",
+                lov="{severity_options}",
+                label="Критичность",
+                multiple=True,
+                dropdown=True,
+                value_by_id=True,
+                selection_message="{severity_summary}",
+                width="100%",
+                class_name="m0",
+            )
+            tgb.selector(
+                "{incident_types}",
+                lov="{type_options}",
+                label="Тип инцидента",
+                multiple=True,
+                dropdown=True,
+                value_by_id=True,
+                selection_message="{type_summary}",
+                width="100%",
+                class_name="m0",
+            )
+            tgb.date_range(
+                "{date_range}",
+                format="dd.MM.yyyy",
+                label_start="",
+                label_end="",
+                on_change=on_date_range_change,
+                width="280px",
+                class_name="m0",
+            )
+            tgb.button(
+                "Сбросить",
+                on_action=reset_filters,
+                width="74px",
+                class_name="m0 p0",
+            )
         with tgb.layout(columns="4*1", gap="24px", class_name="align-columns-center"):
             for number, label in [
                 ("matching_count", "{matching_label}"),

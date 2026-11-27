@@ -2,6 +2,12 @@
 
 import pandas as pd
 import taipy.gui.builder as tgb
+from appearance import (
+    dashboard_header,
+    dashboard_navigation,
+    queue_control,
+    selection_chip,
+)
 from datasets import load_dashboard
 from ml_model import (
     MODEL_THRESHOLD,
@@ -551,7 +557,7 @@ def ml_chart(name):
 
 
 with tgb.Page() as queue_content:
-    tgb.table(
+    queue_control(
         "{ml_queue}",
         selected="{ml_queue_selection}",
         columns={
@@ -566,13 +572,6 @@ with tgb.Page() as queue_content:
             "score": {"index": 4, "title": "ML, %", "format": "%s"},
             "assessed": {"index": 5, "title": "Оценено, MSK"},
         },
-        auto_loading=True,
-        size="medium",
-        editable=False,
-        on_edit=False,
-        on_add=False,
-        on_delete=False,
-        height="100%",
         date_format="dd.MM.yyyy HH:mm",
         width__incident="72px",
         width__priority="84px",
@@ -585,7 +584,6 @@ with tgb.Page() as queue_content:
         format_fn__score=ml_score_text,
         cell_class_name__score=ml_score_style,
         on_action=on_ml_queue,
-        class_name="queue-control rows-similar m0",
     )
 
 
@@ -618,8 +616,8 @@ with tgb.Page() as page:
                     class_name="m0 p0 color-primary",
                 )
             for field in ML_FIELDS:
-                with tgb.part(
-                    render="{bool(ml_" + field + ")}", class_name="selection-chip"
+                with selection_chip(
+                    "{bool(ml_" + field + ")}", clear_ml_selection, "ml-clear-" + field
                 ):
                     tgb.selector(
                         "{ml_" + field + "}",
@@ -634,97 +632,83 @@ with tgb.Page() as page:
                         height="26px",
                         class_name="selection-editor m0",
                     )
-                    tgb.button(
-                        "×",
-                        id="ml-clear-" + field,
-                        on_action=clear_ml_selection,
-                        width="16px",
-                        class_name="m0 p0 color-primary",
-                    )
-            tgb.button(
-                "Первый дашборд",
-                on_action=show_overview,
-                class_name="dashboard-link m0 p0 color-primary",
+            dashboard_navigation(
+                ("Первый дашборд", show_overview, None),
             )
-        with tgb.layout(
-            columns="240px 1fr",
-            gap="32px",
-            class_name="page-header align-columns-center",
+        with dashboard_header(
+            "Инциденты SOC и ML",
+            "190px 1fr 210px 260px 74px",
+            caption="{ml_snapshot}",
+            brand_width=240,
+            gap=32,
+            filter_gap=10,
         ):
-            with tgb.part(class_name="brand"):
-                tgb.text("Инциденты SOC и ML", class_name="brand-title h5 m0")
-                tgb.text("{ml_snapshot}", class_name="color-primary")
-            with tgb.layout(
-                columns="190px 1fr 210px 260px 74px",
-                gap="10px",
-                class_name="align-columns-center",
-            ):
-                for field, label in [
-                    ("severities", "Критичность"),
-                    ("categories", "Категория"),
-                ]:
-                    tgb.selector(
-                        "{ml_" + field + "}",
-                        lov="{ml_" + field + "_options}",
-                        label=label,
-                        multiple=True,
-                        dropdown=True,
-                        filter=True,
-                        value_by_id=True,
-                        selection_message="{ml_" + field + "_summary}",
-                        on_change=on_ml_change,
-                        width="100%",
-                        class_name="m0",
-                    )
-                with tgb.part(class_name="ml-score-control"):
-                    tgb.text("Оценка ML, %", class_name="color-primary")
-                    with tgb.layout(
-                        columns="14px 1fr 24px",
-                        gap="7px",
-                        class_name="ml-score-axis align-columns-center",
-                    ):
-                        tgb.text("0")
-                        with tgb.part(class_name="ml-score-track"):
-                            tgb.slider(
-                                "{ml_score_range}",
-                                min=0,
-                                max=100,
-                                step=0.1,
-                                continuous=False,
-                                on_change=on_ml_score_change,
-                                width="100%",
-                                id="ml-score-range",
-                                class_name="ml-score-range m0",
-                            )
-                            tgb.slider(
-                                "{ml_threshold}",
-                                min=0,
-                                max=100,
-                                step=0.1,
-                                continuous=False,
-                                on_change=on_ml_score_change,
-                                width="100%",
-                                id="ml-score-threshold",
-                                class_name="ml-score-threshold m0",
-                            )
-                        tgb.text("100")
-                with tgb.part():
-                    tgb.text("Дата оценки ML", class_name="color-primary")
-                    tgb.date_range(
-                        "{ml_date_range}",
-                        format="dd.MM.yyyy",
-                        label_start="",
-                        label_end="",
-                        on_change=on_ml_dates,
-                        width="260px",
-                        class_name="m0",
-                    )
-                tgb.button(
-                    "Сбросить",
-                    on_action=reset_ml_filters,
-                    width="74px",
-                    class_name="m0 p0",
+            for field, label in [
+                ("severities", "Критичность"),
+                ("categories", "Категория"),
+            ]:
+                tgb.selector(
+                    "{ml_" + field + "}",
+                    lov="{ml_" + field + "_options}",
+                    label=label,
+                    multiple=True,
+                    dropdown=True,
+                    filter=True,
+                    value_by_id=True,
+                    selection_message="{ml_" + field + "_summary}",
+                    on_change=on_ml_change,
+                    width="100%",
+                    class_name="m0",
                 )
+            with tgb.part(class_name="ml-score-control"):
+                tgb.text("Оценка ML, %", class_name="color-primary")
+                with tgb.layout(
+                    columns="14px 1fr 24px",
+                    gap="7px",
+                    class_name="ml-score-axis align-columns-center",
+                ):
+                    tgb.text("0")
+                    with tgb.part(class_name="ml-score-track"):
+                        tgb.slider(
+                            "{ml_score_range}",
+                            min=0,
+                            max=100,
+                            step=0.1,
+                            continuous=False,
+                            on_change=on_ml_score_change,
+                            width="100%",
+                            id="ml-score-range",
+                            class_name="ml-score-range m0",
+                        )
+                        tgb.slider(
+                            "{ml_threshold}",
+                            min=0,
+                            max=100,
+                            step=0.1,
+                            continuous=False,
+                            on_change=on_ml_score_change,
+                            width="100%",
+                            id="ml-score-threshold",
+                            class_name="ml-score-threshold m0",
+                        )
+                    tgb.text("100")
+            with tgb.part():
+                tgb.text("Дата оценки ML", class_name="color-primary")
+                tgb.date_range(
+                    "{ml_date_range}",
+                    format="dd.MM.yyyy",
+                    label_start="",
+                    label_end="",
+                    on_change=on_ml_dates,
+                    width="260px",
+                    class_name="m0",
+                )
+            tgb.button(
+                "Сбросить",
+                on_action=reset_ml_filters,
+                width="74px",
+                class_name="m0 p0",
+            )
         with tgb.layout(columns="4*1", gap="24px", class_name="align-columns-center"):
             for variable, label in [
                 ("ml_cards_count", "Инциденты с оценкой ML"),
