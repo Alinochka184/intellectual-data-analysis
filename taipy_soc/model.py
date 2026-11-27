@@ -302,10 +302,10 @@ def base_figure(left=40, bottom=24):
     return figure
 
 
-def empty_figure():
+def empty_figure(message="Нет данных по выбранным фильтрам"):
     figure = base_figure()
     figure.add_annotation(
-        text="Нет данных по выбранным фильтрам",
+        text=message,
         x=0.5,
         y=0.5,
         xref="paper",
