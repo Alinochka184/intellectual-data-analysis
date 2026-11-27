@@ -6,6 +6,7 @@ from pathlib import Path
 
 import ml_dashboard
 import pandas as pd
+import shap_dashboard
 import taipy.gui.builder as tgb
 from appearance import (
     STYLEKIT,
@@ -433,6 +434,12 @@ def open_details(state, incident_id):
 
 def on_navigate(state, page_name, params):
     state.queue_partial = queue_partial
+    if page_name == "shap":
+        state.refresh_version += 1
+        state.dashboard = "shap"
+        ml_dashboard.deactivate(state)
+        shap_dashboard.initialize(state, params)
+        return page_name
     if page_name == "response":
         state.refresh_version += 1
         state.dashboard = "response"
@@ -548,7 +555,8 @@ with tgb.Page() as page:
                         id="selected-" + field,
                     )
             dashboard_navigation(
-                ("Новый дашборд", switch_dashboard, "response"),
+                ("Оценка ML", switch_dashboard, "response"),
+                ("Объяснения ML", switch_dashboard, "shap"),
             )
         with dashboard_header(
             "Инциденты SOC", "135px 190px 1fr 280px 74px", caption="{snapshot_label}"
@@ -706,7 +714,7 @@ with tgb.Page() as page:
             tgb.text("{detail_label}", class_name="h6 text-weight700 d-block mb1")
         tgb.text("{detail_text}", mode="md")
 
-pages = {"overview": page, "response": ml_dashboard.page}
+pages = {"overview": page, "response": ml_dashboard.page, "shap": shap_dashboard.page}
 
 
 def create_server():
@@ -718,7 +726,7 @@ def create_server():
 
     @server.after_request
     def isolate_tab_session(response):
-        if request.path in ("/overview", "/response") and response.status_code == 200:
+        if request.path.strip("/") in pages and response.status_code == 200:
             document = response.get_data(as_text=True)
             if "</head>" not in document:
                 raise ValueError("The dashboard document must contain a head element.")
@@ -748,6 +756,7 @@ if __name__ == "__main__":
     with queue_panel:
         tgb.part(partial="{queue_partial}", class_name="queue-region")
     ml_dashboard.configure_gui(gui)
+    shap_dashboard.configure_gui(gui)
     gui.add_pages(pages)
     gui.run(
         title="Инциденты SOC",

@@ -539,6 +539,10 @@ def show_overview(state):
     navigate(state, "overview")
 
 
+def show_shap(state):
+    navigate(state, "shap")
+
+
 def ml_chart(name):
     tgb.chart(
         figure="{ml_" + name + "_figure}",
@@ -633,7 +637,8 @@ with tgb.Page() as page:
                         class_name="selection-editor m0",
                     )
             dashboard_navigation(
-                ("Первый дашборд", show_overview, None),
+                ("Инциденты SOC", show_overview, None),
+                ("Объяснения ML", show_shap, None),
             )
         with dashboard_header(
             "Инциденты SOC и ML",

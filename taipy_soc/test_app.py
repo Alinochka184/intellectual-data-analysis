@@ -133,6 +133,50 @@ class IncidentDialogTests(unittest.TestCase):
             )
             open_details.assert_called_once_with(state, 42)
 
+    def test_shap_click_uses_the_filtered_queue_card_for_any_cell(self):
+        page = self.app.shap_dashboard
+        queue = pd.DataFrame({"id": [521305, 520825]})
+        state = FakeState(shap_case_table=queue, shap_card_ids=[])
+        with (
+            patch.object(page, "load_shap_data") as load,
+            patch.object(page, "select_cards") as select,
+        ):
+            page.on_card_click(
+                state,
+                "shap_case_table",
+                {"reason": "click", "col": "outcome", "index": 1},
+            )
+            select.assert_called_once_with(state, load.return_value, [520825], queue)
+
+    def test_shap_multi_selection_averages_absolute_contributions(self):
+        page = self.app.shap_dashboard
+        data = SimpleNamespace(
+            cards=pd.DataFrame({"outcome": ["FN", "FP"]}, index=[1, 2]),
+            contributions=pd.DataFrame(
+                {"A": [-3.0, 3.0], "B": [1.0, 3.0]}, index=[1, 2]
+            ),
+        )
+        with patch.object(page, "card_values") as single_card:
+            view = page.selection_values(data, [1, 2], "Водопад")
+        single_card.assert_not_called()
+        self.assertEqual(tuple(view["shap_contribution_plot"].data[0].x), (3.0, 2.0))
+
+    def test_shap_card_number_opens_details_without_changing_chart_selection(self):
+        page = self.app.shap_dashboard
+        state = FakeState(shap_case_table=pd.DataFrame({"id": [521305, 520825]}))
+        with (
+            patch.object(page, "load_shap_data") as load,
+            patch.object(page, "open_card_details") as details,
+            patch.object(page, "select_cards") as select,
+        ):
+            page.on_card_click(
+                state,
+                "shap_case_table",
+                {"reason": "button", "col": "card", "index": 1},
+            )
+            details.assert_called_once_with(state, load.return_value, 520825)
+            select.assert_not_called()
+
     def test_refresh_updates_the_native_queue_partial_and_releases_loading(self):
         state = FakeState(refresh_version=1)
         values = {"queue_data": self.cards}
@@ -164,11 +208,12 @@ class IncidentDialogTests(unittest.TestCase):
 
         @server.get("/overview")
         @server.get("/response")
+        @server.get("/shap")
         def page():
             return '<html><head><script defer src="taipy.js"></script></head></html>'
 
         client = server.test_client()
-        for route in ("/overview", "/response"):
+        for route in ("/overview", "/response", "/shap"):
             document = client.get(route).get_data(as_text=True)
             self.assertIn('<script src="/tab_session.js"></script></head>', document)
             self.assertEqual(document.count('src="/tab_session.js"'), 1)
