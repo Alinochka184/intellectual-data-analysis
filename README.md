@@ -1,59 +1,27 @@
 # Data Mining and Visualization
 
-Track B (ML Engineering): project environment, dataset exploration, and a SOC triage dashboard prototype.
+Track B (ML Engineering). The project follows the work of a security operations center (SOC), from managing the open queue to prioritizing cards with machine learning (ML) and explaining individual model scores.
 
-## Setup
+## Run the dashboards
 
-Run from the repository directory:
+The dashboards share one Taipy application in [`taipy_soc/`](taipy_soc/). Set up the [Nix and Poetry environment](intermediate-tasks.md#environment-setup), then follow the [dashboard README for data requirements and launch instructions](taipy_soc/README.md). Once the application is running, use the local links in the table.
 
-```sh
-direnv allow
-poetry install
-```
+## Main tasks
 
-Nix provides Python 3.11, Poetry, Ruff, basedpyright, and native libraries for the scientific Python packages. Poetry installs dependencies into `.venv` using `poetry.lock`. Run `nix develop path:.` to enter the environment without Direnv.
+| Task | Purpose | Links | Preview |
+| --- | --- | --- | --- |
+| 1. SOC incident overview | Track open incidents, backlog age, service deadlines, and incoming work. | [Open locally](http://127.0.0.1:5011/overview)<br>[Page code](taipy_soc/app.py) | <a href="docs/images/overview.jpg"><img src="docs/images/overview.jpg" alt="SOC incident overview dashboard" width="220"></a> |
+| 2. ML predictions | Prioritize cards by model score, review false alarms and missed incidents, and compare thresholds. | [Open locally](http://127.0.0.1:5011/response)<br>[Analyst scenarios](reports/ml-dashboard.md)<br>[Page code](taipy_soc/ml_dashboard.py) | <a href="docs/images/ml-predictions.jpg"><img src="docs/images/ml-predictions.jpg" alt="ML predictions dashboard" width="220"></a> |
+| 3. SHAP explanations | Show how features influenced scores and investigate errors and missing values across the eight cards in set 1. | [Open locally](http://127.0.0.1:5011/shap)<br>[Set 1 report](reports/shap-set-1.md)<br>[Page code](taipy_soc/shap_dashboard.py) | <a href="docs/images/shap-explanations.jpg"><img src="docs/images/shap-explanations.jpg" alt="SHAP explanations dashboard" width="220"></a> |
+| 4. Storytelling | Present all three dashboards in a three-minute walkthrough of the SOC workflow. | [Script and storyboard](reports/soc-storytelling.md) | |
 
-Place the course export at `data/iavd_incidents_raw_target.parquet` before running the SOC analysis or dashboard. The `data/` directory is ignored by Git; the export is supplied separately.
+The [dashboard object guide](reports/dashboard-objects.md) explains what each filter, indicator, chart, and queue is for across the three dashboards.
 
-## Environment checks
+## Intermediate tasks
 
-```sh
-poetry --version
-python --version
-python -c "import numpy, pandas, sklearn, joblib, shap; print('OK')"
-```
+- [Environment setup and import checks](intermediate-tasks.md#environment-setup).
+- [SOC dataset exploration](dataset_eda.ipynb) answers 75 questions about the incident export.
+- [Anscombe’s quartet](anscombe_quartet.ipynb) compares summary statistics and scatter plots for four datasets.
+- [SOC data-ink review](soc_data_ink.ipynb) documents the before-and-after redesign of the static incident overview. The [rendering guide](intermediate-tasks.md#static-soc-incident-overview) reproduces the seven-day and 30-day views.
 
-## Dependency source
-
-Dependencies follow the instructor's [Taipy template](https://github.com/buldakova-mariaa/ia-and-dv/blob/taipy/pyproject.toml). The environment uses Python 3.11 to satisfy its Python >=3.10,<3.12 constraint. NumPy, pandas, scikit-learn, joblib, and SHAP are included for the course import check.
-
-[Section 1.4 instructions](https://github.com/buldakova-mariaa/ia-and-dv/tree/main/1.4_Пр_Практикум)
-
-## SOC incident overview
-
-Render the five-panel overview directly from the raw Parquet export:
-
-```sh
-nix-shell --run 'python soc_analyst_dashboard.py'
-nix-shell --run 'python soc_analyst_dashboard.py --days 7'
-```
-
-The output is `outputs/soc_data_ink.png`. Use `--output` to choose the image destination. No aggregate JSON file is required.
-
-The default window is 30 days. The histogram contains 120 six-hour intervals, its title states 30 days, and the comparison baseline is the preceding 29-day daily average. Use `--days 7` to reproduce the original cleaned image with 28 intervals and a six-day daily average.
-
-The panels show incident inflow, backlog age, active incident types, the latest 24 hours versus the preceding daily average, and recurring targets. The programmatic renderer defaults to the original seven-day mode so `soc_data_ink.ipynb` continues to reproduce its original before and after images. In that mode, the data-ink cleanup reduces 32 grid lines to 8 without changing any bars or labels.
-
-The snapshot is the latest creation timestamp. Active incidents have no `Закрыт` token in the SOAR workflow. Severity and SLA flags come directly from the export. Target counts count distinct cards per recorded hostname.
-
-## Notebooks
-
-```sh
-nix-shell --run 'jupyter notebook'
-```
-
-- `dataset_eda.ipynb`: answers to the 75 dataset questions.
-- `anscombe_quartet.ipynb`: statistical comparisons and scatter plots using `data/anscombe_quartet.csv`.
-- `soc_data_ink.ipynb`: the original dashboard, element inventory, removal rationale, and resulting image. Its rendering functions are in `soc_data_ink.py`.
-
-Notebook outputs and execution counts are omitted from Git. Generated images belong in `outputs/`, which is ignored.
+Notebook launch instructions and the original setup notes are in [Intermediate tasks and setup](intermediate-tasks.md).
